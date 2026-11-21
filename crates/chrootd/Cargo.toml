@@ -1,0 +1,23 @@
+[package]
+name = "chrootd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Modify a filesystem image from an isolated, chrooted child process controlled via gRPC over stdio"
+
+[dependencies]
+hyper.workspace = true
+hyper-util.workspace = true
+prost.workspace = true
+rustix = { workspace = true, features = ["loop_device", "mount", "process", "pty", "termios", "thread"] }
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+tower.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+protoc-bin-vendored.workspace = true
+tonic-prost-build.workspace = true

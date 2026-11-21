@@ -1,0 +1,24 @@
+[Unit]
+Description=LAPAS guest agent (player accounts and homes)
+Documentation=https://github.com/seijikun/lapas
+Wants=network-online.target
+After=network-online.target
+# players can only log in once their accounts are known. At shutdown, the reverse order: the agent
+# stops after the user sessions and before the network, and unmounts the players' homes (their home
+# disks are NBD devices: they disconnect cleanly while the network is still up)
+Before=systemd-user-sessions.service
+
+[Service]
+# ready once the user database was fetched and the userdb + homes sockets listen
+Type=notify
+# an unreachable API must not keep local users (e.g. the admin) from logging in forever: after the
+# timeout the start fails, logins open, and Restart= keeps trying in the background
+TimeoutStartSec=60
+ExecStart=/usr/lib/lapas/lapas-guest-agent daemon
+Restart=always
+RestartSec=2
+# no mount namespacing options (PrivateMounts=, ProtectHome=, ...): the homes the agent mounts must
+# appear on the host
+
+[Install]
+WantedBy=multi-user.target

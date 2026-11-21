@@ -1,0 +1,9 @@
+[package]
+name = "keeprules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rule files deciding which files of a two-layer home folder (base + user) survive a cleanup"
+
+[dependencies]
+thiserror.workspace = true

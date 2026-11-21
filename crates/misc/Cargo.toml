@@ -1,0 +1,9 @@
+[package]
+name = "misc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Assorted helpers: a lock-free (memory-mapped) bitmap"
+
+[dependencies]
+memmap2.workspace = true

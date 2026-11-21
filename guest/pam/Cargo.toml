@@ -1,0 +1,21 @@
+[package]
+name = "pam-lapas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PAM session module of the LAPAS guest: holds a reference on the player's home (mounted by the guest agent)"
+
+[lib]
+name = "pam_lapas"
+crate-type = ["cdylib"]
+
+[dependencies]
+libc.workspace = true
+pam-bindings.workspace = true
+rustix = { workspace = true, features = ["net"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+tokio.workspace = true
+zlink = { workspace = true, features = ["service"] }

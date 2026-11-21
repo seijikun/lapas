@@ -1,0 +1,7 @@
+#%PAM-1.0
+# LAPAS: a player's home is mounted by the guest agent before anything else of the session starts.
+# pam_lapas.so keeps a reference on it for the session; the agent unmounts the home once all
+# references are gone. The rest is the pam-config managed default, which stays in common-session-pc
+# (this file replaces the symlink to it).
+session	required	pam_lapas.so
+session	include	common-session-pc

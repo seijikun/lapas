@@ -1,19 +1,22 @@
 LAPAS
 ====
-![Logo](docs/media/installerHeader.png)
 
-**La**n**Pa**rty**S**erver, or LAPAS for short, is a Linux distribution configuration that simplifies the setup required to get a LAN-Party up and running.
+**La**n**Pa**rty**S**erver, or LAPAS for short, is a network boot server that cuts down the work needed on-site at a LAN party before gaming can start.
 
-Its architecture employs a central server that hosts a network-bootable guest operating system containing all of the software (games) required for the LAN-party. Biologicial guests connect their PCs to the internal network that LAPAS creates, activate network boot, and boot into the distribution. Then, they log in with their own user and are ready to go.
+It works much like the setups used in gaming cafés. A central server hosts a network-bootable guest operating system (based on openSUSE Tumbleweed) that contains all of the software (games) needed for the LAN party. Biological guests connect their PCs to the internal network that LAPAS serves, enable network boot, and boot into the guest OS. Then they log in with their own user and are ready to go.
 
-Each users settings and game states are stored in their own persistent home storage.
+Each player's settings and game states are stored on their own persistent home disk, which follows them to whichever machine they log in on.
 
-### Architecture
-Here is a small overview of LAPAS' architecture
+The whole server is a single Rust binary called `lapas`. It contains all of the network services (DHCP, TFTP, DNS, NBD), a gRPC API with a small web interface, and a CLI for administration. You don't have to write config files for a handful of system daemons on the host.
+
+### System Architecture
+Here is a small overview of how a LAPAS installation works.
+
 #### Network Architecture
 The following graph shows the network architecture of LAPAS.
-The internal network (connection between LAPAS and switch that connects all guests) can easily be done via an arbitrary amount of NICs in a bond setup, in order to achieve higher total bandwidths.
-Since the entire guest operating system, as well as all of the game data is stored on the server, this can reduce game loading times if multiple players are connected.
+The server needs one internal NIC, connected to the switch that all guests are plugged into. A second, upstream NIC into a network with internet access is optional. When it is configured, the admin can switch internet access for the internal network on and off (IPv4 forwarding + NAT) from the web interface or the CLI.
+LAPAS does not touch the host's network configuration otherwise. If you want more bandwidth on the internal network, bond several NICs on the host and give LAPAS the bond interface.
+Since the entire guest operating system and all of the game data are stored on the server, a fast internal link directly reduces game loading times when many players are connected.
 ```mermaid
 graph BT
     lapas(LAPAS);
@@ -24,142 +27,315 @@ graph BT
         switch(Switch); guest0(Guest 0); guest1(Guest 1); guestN(...);
     end
 
-    lapas -->|DHCP<br/>Client| router;
+    lapas -.->|optional<br/>NAT forwarding| router;
     router --> internet;
 
-    lapas ==>|DHCP<br/>Server| switch;
+    lapas ==>|DHCP, TFTP, DNS,<br/>NBD, API| switch;
     switch --> guest0;
     switch --> guest1;
     switch --> guestN;
 ```
 
-#### Services Architecture
-This graph gives a light overview of all the services that make up the LAPAS functionality, as well as their connections.
+#### Guest Image Revisions
+The guest operating system lives in a single sparse, ext4-formatted disk image (`guestdisk.img`). LAPAS keeps multiple
+**revisions** of that image. A published revision is immutable, and guests always boot the newest one. Revisions are
+copied with `cp --reflink`-style clones, so the data folder **must** be on a filesystem with reflink support
+(e.g. Btrfs or XFS). A new revision then only costs disk space for what actually changed.
+
+The guest can be booted into two modes, selected in the grub menu:
+
+**Admin-Mode** is used to make permanent changes to the guest operating system, such as updating it or installing games.
+When an admin boots into Admin-Mode (or opens `lapas image shell` on the server), LAPAS creates a writable **pending** copy
+of the latest revision. Only one admin session can be active at a time, and only the base user `lapas` (and system
+users like `root`) can log in. When the admin shuts the guest down cleanly, LAPAS **finalizes** the pending image and
+publishes it as a new revision:
+- it extracts the guest files bundled into the `lapas` binary (configuration, the guest agent and its PAM module) into the image,
+- it copies the signed shim/grub of the image into its `/boot`, so that exactly what the TFTP server serves always comes from the image itself,
+- it runs the user data cleanup on the base home (see [Player Home Folders](#player-home-folders)),
+- and finally it atomically renames the pending image into the next revision number.
+
+If an admin session is interrupted, the pending image is kept and the next admin session resumes it. It can also be
+published by hand with `lapas image commit`. After a `lapas` update, the server publishes a refreshed copy of the latest
+revision on its own, so the guests get the new guest files and agent.
+
+**User-Mode** is meant for "production" use. This is the boot option that players log in with. In this mode, no
+permanent changes can be made to the system. The guest mounts its root disk read/write as usual, but the NBD server routes
+all writes into a **copy-on-write overlay file** that belongs to that one client (identified by its MAC address).
+The published revision itself is never modified. The overlay is deleted when the guest disconnects cleanly, and otherwise
+garbage-collected after `nbd.overlay_ttl`. This keeps the guest's initramfs trivial and moves all of the complexity into
+the server.
 ```mermaid
-graph LR
-    lapas(LAPAS);
-    lapas --> dhcpServer(DHCP-Server);
-    lapas --> tftpServer(TFTP-Server);
-    lapas --> nfsServer(NFS-Server);
-    lapas --> ntpServer(NTP-Server);
-    lapas --> dnsServer(DNS-Server);
-    
-    dhcpServer -.->|links to| tftpServer;
-    dhcpServer -.->|links to| ntpServer;
-    dhcpServer -.->|links to| dnsServer;
+graph BT
+    classDef image fill:#333377,color:#fff;
+    classDef overlay fill:#aa3333,color:#fff;
+    classDef guest fill:#337733,color:#fff;
 
-    tftpServer -.->|provides| Kernel-Image;
-    tftpServer -.->|provides| Ramdisk;
+    subgraph published ["Published Revisions"]
+        rev1["images/1/guestdisk.img"]:::image;
+        rev2["images/2/guestdisk.img"]:::image;
+        rev1 -.->|reflink copy| rev2;
+    end
 
-    nfsServer -->|provides| guestRoot[Guest<br/>Rootfilesystem];
-    guestRoot -->|contains| keepEngine(Keep Engine);
-    guestRoot -->|contains| baseHome[Base<br/>Homefolder];
-    nfsServer -->|provides| userdataStorage[Userdata Storage];
+    subgraph admin ["Admin modification and commit"]
+        pending["images/pending/guestdisk.img"]:::image;
+        adminGuest(Admin Guest):::guest;
+        rev3["images/3/guestdisk.img"]:::image;
+        pending <-->|"NBD admin<br/>(read/write)"| adminGuest;
+        pending -.->|finalize + commit| rev3;
+    end
 
-    keepEngine -->|cleans up| baseHome;
-    keepEngine -->|cleans up| userdataStorage;
+    subgraph user ["Normal operation (User-Mode)"]
+        ov0["overlays/2/&lt;mac0&gt;.woi"]:::overlay;
+        ov1["overlays/2/&lt;mac1&gt;.woi"]:::overlay;
+        guest0(Guest 0):::guest;
+        guest1(Guest 1):::guest;
+        ov0 -->|NBD user/2| guest0;
+        ov1 -->|NBD user/2| guest1;
+    end
+
+    rev2 -.->|reflink copy on<br/>admin session start| pending;
+    rev2 -->|read| ov0;
+    rev2 -->|read| ov1;
 ```
 
-#### Guest OS Architecture
-The guest operating system can be booted into two major modes. Admin-Mode, and User-Mode.
+#### Services Architecture
+This graph gives a rough overview of the services built into the `lapas serve` process and how they're connected.
+The DHCP, TFTP and DNS servers are bound to the internal NIC, so LAPAS never answers requests on the upstream network.
+```mermaid
+graph LR
+    lapas(lapas serve);
+    lapas --> dhcpServer(DHCP-Server);
+    lapas --> tftpServer(TFTP-Server);
+    lapas --> dnsServer(DNS-Server);
+    lapas --> nbdServer(NBD-Server);
+    lapas --> api(gRPC API);
+    lapas --> hostnet(Host Networking);
 
-**Admin-Mode** is used to make permanent changes to the guest operating system. In this mode, the guest's root filesystem
-is mounted read/write and only the default-user (`lapas`), as well as system users (`root` etc.) are permited to login.
+    dhcpServer -.->|announces| bootInfo[TFTP server + boot file,<br/>gateway, DNS server];
 
-**User-Mode** is meant for "production"-use. This is the boot option that players login with. In this mode, no permanent
-changes can be made to the system. This is handled by mounting the guest root filesystem read-only, and overlaying it with a
-tmpfs, such that changes can be made - but only in each guest's RAM. In this mode, normal player users may login. Since players
-need permanent storage, for stuff like their game progress or video configuration, they are handled specially. Each player gets
-a sparce file, formatted with ext4 that will contain their player-specific files, layered on top of the default-user's (`lapas`)
-home directory. To handle permissions properly (wine is very bitchy here), the default-user's home directory is lazily [bindfs](https://bindfs.org/)-mounted
-for every player to login on a machine. Like this, all files within the player's home directory will seem to belong to him, even
-when they actually come from the default-user's home directory. Like this, the default-user can setup wineprefixes that can then
-simply be used by every player. Here is a graph of the whole filesystem architecture in User-Mode when a normal player `playerX` logs in:
+    tftpServer -.->|provides| grub[shim / grub2];
+    tftpServer -.->|provides| grubCfg[generated grub.cfg];
+    tftpServer -.->|provides| kernel[Kernel + Initramfs<br/>per revision];
+
+    dnsServer -.->|resolves| lapasLan[lapas.lan];
+    dnsServer -.->|forwards upstream<br/>while forwarding is on| hostDns[Host's DNS servers];
+
+    nbdServer -->|user/&lt;rev&gt;| userDisk[Guestdisk revision<br/>+ per-client COW overlay];
+    nbdServer -->|admin| pendingDisk[Pending guestdisk];
+    nbdServer -->|home/&lt;user&gt;.img| homeDisk[Player home disks];
+
+    api -->|unix socket| cli(lapas CLI);
+    api -->|HTTP + grpc-web| webui(Web Interface);
+    api -->|UserDb| guestAgent(lapas-guest-agent);
+
+    hostnet -->|ip_forward + nftables| upstream[Upstream NIC];
+```
+
+| Service | Purpose |
+|---------|---------|
+| **DHCP** | Hands out addresses (with the longest lease time the protocol allows; the lease table is persisted). It tells the guest's firmware where to find the TFTP server and what to boot: `shim.efi` for UEFI, `core.0` for BIOS. |
+| **TFTP** | Serves shim, grub and a `grub.cfg` that is generated for each request, plus the kernel and initramfs of each revision under `rev/<revision>/`. All files are read directly out of the guestdisk images. Nothing is extracted onto the host. |
+| **DNS** | Resolves `lapas.lan` to the server. Everything else is forwarded to the host's DNS servers, but only while internet forwarding is on. |
+| **NBD** | Serves the guest's root disk and the players' home disks as network block devices. In User-Mode, the published revision stays immutable: each client gets a temporary write overlay that holds all of its writes, and the overlay is discarded when the client disconnects. In Admin-Mode, the root disk is read/write directly on the (pending) image. |
+| **API** | gRPC over a root-only unix socket (`/run/lapas/api.socket`, used by the CLI) and over HTTP next to the web interface (protected by the web password). |
+| **Web Interface** | Player management, the internet forwarding switch and a read-only view of the guest image revisions. |
+
+#### Boot Procedure
+This is what happens when a guest machine is switched on:
+```mermaid
+sequenceDiagram
+    participant G as Guest Machine
+    participant L as LAPAS
+    G->>L: DHCP request (client architecture: BIOS / UEFI)
+    L-->>G: IP address, gateway, DNS, TFTP server, boot file
+    G->>L: TFTP: shim / grub
+    G->>L: TFTP: grub.cfg (User / Admin entry)
+    G->>L: TFTP: rev/<revision>/boot/vmlinuz + initrd
+    G->>L: NBD: connect root disk (user/<revision> or admin)
+    Note over G: dracut mounts the root disk,<br/>systemd boots the guest OS
+    G->>L: API: fetch user database (lapas-guest-agent)
+    Note over G: Player logs in
+    G->>L: NBD: connect home/<user>.img
+```
+
+#### Central User Management
+Players are managed centrally on the server, using the web interface or `lapas user ...`. Each player gets a user ID, a
+password hash and their own sparse, ext4-formatted home disk (`users/<username>/home.img`).
+
+Inside the guest, the `lapas-guest-agent` daemon makes those players known to the system. It fetches the user database
+from the LAPAS API, caches it in RAM (refreshed every 10 seconds) and serves it to `systemd-userdbd` via the varlink
+`org.systemd.UserDatabase` interface. openSUSE already consults userdb through `/etc/nsswitch.conf`, so players can
+log in on any guest without a single local account.
+In effect, this is a very crude, simple built-in LDAP: one central directory of accounts that every guest looks up,
+without having to set up and run a directory server.
+
+#### Player Home Folders
+Wine is very picky about permissions: a wine prefix (which also contains the game's files) **must** be owned by the user
+that runs it. Copying game files into every player's home is not an option, because it would take hours.
+
+LAPAS works around this with a layered home directory. The base user `lapas` (uid 1000) owns the **base home**
+(`/mnt/homeBase`), where the admin sets up wine prefixes and default settings in Admin-Mode. When a player logs in, their home
+is assembled as an overlayfs:
+- **lower layer:** the base home, bind-mounted read-only with a kernel **idmapped mount** that maps uid 1000 to the player's uid. All base files thus appear to belong to the player, including the wine prefixes.
+- **upper layer:** the player's own home disk, attached via the NBD export `home/<username>.img`. Everything the player changes ends up there.
+
+A `.keep` rules file in the base home decides which files survive in which layer. Base-layer rules are applied once at
+finalization, and user-layer rules each time a player's home disk is first mounted after a boot.
+
+The homes are owned by the `lapas-guest-agent` daemon, which works much like systemd-homed. The PAM session module
+`pam_lapas.so` asks the daemon to mount the home on login and holds a reference on it while the session is open. When the
+last reference is gone, the daemon unmounts the home and disconnects its home disk, so the player can log in on another
+machine right away. The NBD server only allows one writable connection per home disk.
+
+Here is the mount tree in User-Mode when a normal player `playerX` logs in:
 ```mermaid
 ---
 title: Guest OS Filesystem Mount Tree [User Home Mounting]
 ---
 graph BT
-    classDef ext4Img fill:#aa3333;
-    classDef mountPoint fill:#337733;
-    classDef nfsShare fill:#333377;
+    classDef ext4Img fill:#aa3333,color:#fff;
+    classDef mountPoint fill:#337733,color:#fff;
+    classDef nbdExport fill:#333377,color:#fff;
 
     subgraph "Lapas"
-        nfsServer(NFS-Server);
-        nfsServer -.-> homes:::nfsShare;
-        nfsServer -.-> guest:::nfsShare;
-    end
-
-    subgraph "Guest OS initramfs"
-        guestRootMount["chroot"];
-        guestRootTmpfs(tmpfs);
-        guestRootTmpfs --> guestRootTmpsUpper["/tmproot/upper"]:::mountPoint;
-        guestRootTmpfs --> guestRootTmpsWork["/tmproot/work"]:::mountPoint;
-        guestRootTmpsUpper -.->|overlayfs<br/>upper dir| guestRootMount;
-        guestRootTmpsWork -.->|overlayfs<br/>work dir| guestRootMount;
-        guest -.->|mounted to| guestRootNfsMount["/dev/nfs"]:::mountPoint;
-        guestRootNfsMount -.->|overlayfs<br/>lower dir| guestRootMount;
+        nbdServer(NBD-Server);
+        nbdServer -.-> rootExport["user/&lt;rev&gt;"]:::nbdExport;
+        nbdServer -.-> homeExport["home/playerX.img"]:::nbdExport;
     end
 
     subgraph "Guest OS Filesystem"
         guestRoot["/"];
-        guestRoot --> guestLapas["/lapas"];
-        guestRoot --> guestLib["/usr"];
+        guestRoot --> guestUsr["/usr"];
         guestRoot --> guestEtc[...];
         guestRoot --> guestMnt["/mnt"];
+        guestRoot --> guestRun["/run"];
         guestRoot --> guestHome["/home"];
 
-        guestRootMount -->|chroot| guestRoot;
+        rootExport -.->|"/dev/nbd0<br/>(dracut)"| guestRoot;
     end
 
-    subgraph "Guest OS User Home Mounting"
-        guest; homes;
+    subgraph "Guest OS User Home Mounting (lapas-guest-agent)"
+        guestMnt --> guestMntHomeBase["/mnt/homeBase<br/>(owned by lapas, uid 1000)"];
 
-        guestMnt --> guestMntMounts["/mnt/.mounts"];
-        guestMnt --> guestMntHomes["/mnt/homes"]:::mountPoint;
-        guestMnt --> guestMntHomeBase["/mnt/homeBase"];
+        guestRun --> homesState["/run/lapas/homes/playerX"];
+        homesState --> homeDiskMount["/run/lapas/homes/playerX/disk"]:::mountPoint;
+        homesState --> homeBaseMount["/run/lapas/homes/playerX/base"]:::mountPoint;
 
-        guestMntMounts --> guestMntMountsPlayerX["/mnt/.mounts/playerX"];
-        guestMntMountsPlayerX --> guestMntMountsPlayerXOverlay["/mnt/.mounts/playerX/.overlay"]:::mountPoint;
-        guestMntMountsPlayerX --> guestMntMountsPlayerXBase["/mnt/.mounts/playerX/.base"]:::mountPoint;
-        guestMntHomeBase -..->|bindfs mounted and<br/>uid-mapped to playerX| guestMntMountsPlayerXBase;
+        homeExport -.->|"/dev/nbdN<br/>(nbd-client)"| playerDisk["playerX home disk"]:::ext4Img;
+        playerDisk -.->|mounted to| homeDiskMount;
+        guestMntHomeBase -.->|idmapped bind mount<br/>uid 1000 to playerX| homeBaseMount;
 
-        guestMntMountsPlayerXOverlay --> userHomeUpper["./upper"];
-        guestMntMountsPlayerXOverlay --> userStorageWork["./work"];
+        homeDiskMount --> homeDiskUpper["/upper"];
+        homeDiskMount --> homeDiskWork["/work"];
 
-        guestHome --> guestHomePlayerX["/home/playerX"]:::mountPoint;
-        homes -.->|mounted to| guestMntHomes;
-        guestMntHomes -->|contains ext4 image for every player| playerX["/mnt/homes/playerX"]:::ext4Img;
-
-        playerX -..->|mounted to| guestMntMountsPlayerXOverlay;
-        userHomeUpper -->|overlayfs<br/>upper dir| guestHomePlayerX;
-        userStorageWork -->|overlayfs<br/>work dir| guestHomePlayerX;
-        guestMntMountsPlayerXBase -->|overlayfs<br/>lower dir| guestHomePlayerX;
+        homeDiskUpper -->|overlayfs<br/>upper dir| guestHomePlayerX["/home/playerX"]:::mountPoint;
+        homeDiskWork -->|overlayfs<br/>work dir| guestHomePlayerX;
+        homeBaseMount -->|overlayfs<br/>lower dir| guestHomePlayerX;
+        guestHome --> guestHomePlayerX;
     end
 
     subgraph "Legend"
-        nfsShare[NFS-Share]:::nfsShare;
-        ext4Img[Ext4 formatted<br/>Userdata image]:::ext4Img;
+        nbdExport[NBD export]:::nbdExport;
+        ext4Img[Ext4 formatted<br/>home disk]:::ext4Img;
         mountPoint[Mountpoint]:::mountPoint;
         normalDir[Directory];
     end
 ```
 
+#### Data Folder
+Everything LAPAS manages lives in a single data folder, which `lapas serve` runs in:
+```
+.
+├── lapas.toml              - Server configuration
+├── state/                  - Persistent runtime state (DHCP leases, forwarding state, COW overlays)
+├── images/
+│   ├── <revision>/         - Published, immutable guest OS revisions (guestdisk.img + metadata)
+│   └── pending/            - Writable copy used by the current / last admin session
+├── users/
+│   └── <username>/         - home.img + user.json (uid, display name, password hash)
+└── tmp/                    - Scratch space, cleaned on every start
+```
+
+### Project Architecture
+The entire project, including everything that has to end up inside the guest, is built into a single Rust binary: `lapas`.
+It contains all of the network services, the API, the CLI, the web interface (release builds), the guest agent with its
+PAM module, and the guest files (`res/guest`) that are extracted into every image during finalization.
+The previous version of LAPAS was a Bash installer that wrote config files for a handful of system daemons
+(DHCP, TFTP, DNS, NFS, ...) and scripts into the guest. Once installed, such a system was very hard to update.
+
+A single binary makes updating a production system simple:
+- **Update = replace the binary.** Replace `/usr/local/bin/lapas` and restart `lapas.service`. There are no config files of other daemons on the host that would have to be migrated, only the small `lapas.toml`.
+- **The guest is updated along with it.** On startup, a new `lapas` version notices that the latest revision was finalized by an older version. It then finalizes a copy again and publishes it as a new revision, so guests automatically get the matching guest agent, PAM module and guest files on their next boot. Everything the admin installed or changed in the image is kept (only the bundled guest files themselves are replaced).
+- **Server and guest are released together.** The guest agent and its PAM module are built from the same source tree as the server, so there are no separately versioned components to keep in sync.
+- **Nothing to install on the host** apart from a few standard tools (see [Requirements](#requirements)).
+
+#### Workspace
+The project is a single cargo workspace:
+```
+.
+├── server/                 - The `lapas` binary (services, API, CLI) and its Svelte web interface (server/web)
+├── crates/                 - Reusable library crates
+│   ├── nbdserver           - NBD protocol server with a copy-on-write overlay device
+│   ├── chrootd             - Sandboxed daemon to modify guest images (loop mount + chroot, gRPC over stdio)
+│   ├── userdb-varlink      - org.systemd.UserDatabase varlink server
+│   ├── keeprules           - Parser and engine for `.keep` rule files
+│   ├── lapas-api           - gRPC API definition shared by the server, CLI, guest agent and web interface
+│   └── ...                 - fsutil, fsmanifest, misc
+├── guest/                  - Crates that run on the guest
+│   ├── guest-agent         - `lapas-guest-agent`: userdb provider and player home management
+│   └── pam                 - `pam_lapas.so`: PAM session module that holds a reference on the player's home
+├── res/
+│   ├── install.sh          - Installs the initial guest OS into a fresh guestdisk
+│   ├── guest/              - Files extracted into the guest image on every finalization
+│   └── guest.xml           - Ownership and modes of the files in res/guest
+└── test/                   - Host integration tests (VM boot, NBD, API, networking, ...)
+```
+The guest agent and its PAM module are built by the server's `build.rs` and bundled into the `lapas` binary together
+with `res/guest`, so one binary is all you need to deploy.
 
 ### Requirements
-- Your server needs at least 2 network cards.
-	- One NIC is upstream into a network with internet (required for updates and initial installation, not necessarily required during offline lanpartys)
-	- The remaining NICs form an internal network to which all the clients are connected. The script supports multiple nics by creating a bond, so you can select as many nics as you want for more bandwidth.
-- Clients that support network booting / PXE booting
+- A Linux server host with systemd.
+	- One NIC connected to the internal network that all the clients are plugged into. Bond multiple NICs on the host if you want more bandwidth.
+	- Optionally, a second NIC upstream into a network with internet access. It's needed for the initial installation and updates of the guest OS, but not during an offline LAN party.
+- A data folder on a filesystem that supports reflinks (e.g. Btrfs or XFS), with high I/O throughput and a large capacity. That's where the guest OS, all of the games and the players' home disks are stored.
+- The following tools on the host: `mkfs.ext4`, `unshare`, `mount`, `umount`, `chroot`, `tar`, `xz`, `systemd-firstboot`, `ip` and `nft`.
+- Clients that support network booting / PXE booting (BIOS or UEFI).
+	- **Secure Boot** works, but only if the client trusts third-party software. LAPAS boots openSUSE's shim, which is signed
+	  with the *Microsoft UEFI CA* (the "third-party" CA). The stricter mode that only trusts the *Microsoft Windows CA*
+	  can only boot Windows. Many machines ship that way, e.g. Secured-core PCs and some Lenovo/Microsoft Surface devices.
+	  On such clients, enable the option in the firmware setup that's usually called "Allow Microsoft 3rd Party UEFI CA"
+	  (or similar), or switch Secure Boot off. This can become a problem on devices whose BIOS is password-secured, like work devices (which you would obviously never use for a private lanparty 👀).
 
-### Installation
-This repository contains the source code for an half-interactive installer script that sets up a minimal LAPAS installation based on top of a cleanly installed Debian 13.
-I suggest installing LAPAS baremetal on a host that's meant for just this purpose.
-To do that, follow this process:
+### Building
+Building requires a Rust toolchain, Node.js / npm (for the web interface) and the PAM development
+headers (`pam-devel` / `libpam0g-dev`, for the guest's PAM module).
+```sh
+cargo build --release
+```
+The resulting binary `target/release/lapas` contains everything: the services, the web interface and the guest files.
+
+### Getting Started
+`lapas setup <path>` creates a new data folder. This also downloads and sets up the initial guest image based on the newest openSUSE Tumbleweed Snapshot available at runtime.
 
 #### Step by Step:
-- Install clean Debian 13
-- Prepare the installation folder (e.g. `/mnt/lapas`)
-	- Should have high I/O throughput and a large capacity. That's where all the data will be stored.
-- Download the latest `lapas_installer.sh` from the GitHub Releases page onto the host
-- Execute the script
+- Host Setup
+    - Install required dependencies (see [Requirements](#requirements))
+    - Setup your network config (e.g. by creating a bond for the internal network)
+    - Configure an internal IP range on the internal NIC (default is `192.168.42.1/24`). Be careful about 10.0.0.0/8 with older games
+- Run **(as root)** `lapas setup <path>` to seetup the lapas environment in `<path>`. This:
+	- asks for the configuration (NICs, internal address and DHCP range, password, home disk size, and the guest's keymap, locale and timezone),
+	- downloads the newest openSUSE Tumbleweed appliance image and installs the guest OS into the initial guestdisk,
+	- finalizes it into revision `1`,
+	- writes `lapas.toml`,
+	- installs the binary to `/usr/local/bin/lapas` and installs/enables a `lapas.service` systemd unit.
+- Open the web interface (`http://<server>/`) and add your players. Or use `lapas user add <name>`.
+- Boot a client from the network into **Admin** mode, log in as `lapas` and install your games. Shut it down cleanly to publish a new revision.
+- Let your guests boot from the network in **User** mode. Have fun!
+
+#### CLI
+Apart from `serve` and `setup`, all commands talk to the running server:
+```
+lapas user add|delete|passwd|list        Manage player accounts
+lapas image list|commit|delete|shell     Manage guestdisk revisions (shell: edit the image directly on the server)
+lapas forwarding [on|off]                Show or switch internet access for the internal network
+```

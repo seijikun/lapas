@@ -1,31 +1,51 @@
 name: Release Nightly
 on:
   push:
-    branches:
-      - "master"
+    branches: [master]
+
+# a newer push cancels the older run
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v3
-      - name: Set up Python
-        uses: actions/setup-python@v4
+      # full history and tags, for the commits since the last release
+      - uses: actions/checkout@v4
         with:
-          python-version: 3.13
-      - uses: actions-rs/toolchain@v1
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: dtolnay/rust-toolchain@stable
+      # server/build.rs builds the web interface with npm in release builds
+      - uses: actions/setup-node@v4
         with:
-          toolchain: stable
-          target: x86_64-unknown-linux-musl
-      - name: Build Installer Script and Dependencies
-        run: ./make.sh
-      - uses: "marvinpinto/action-automatic-releases@latest"
-        with:
-          repo_token: "${{ github.token }}"
-          automatic_release_tag: "nightly"
-          prerelease: true
-          title: "LAPAS Installer [nightly]"
-          files: |
-            lapas_installer.sh
+          node-version: lts/*
+      # the PAM module (built by server/build.rs) links against libpam
+      - run: sudo apt-get update && sudo apt-get install -y libpam0g-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p lapas
+      - run: cp target/release/lapas lapas-x86_64-linux
+      - name: Release notes
+        run: |
+          last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          {
+            echo "Latest build of master ($GITHUB_SHA)."
+            echo
+            echo "Commits since ${last:-the first commit}:"
+            echo
+            git log --no-merges --format='- %h %s' "${last:+$last..}HEAD"
+          } > notes.md
+      - name: Publish nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete nightly --cleanup-tag --yes || true
+          gh release create nightly lapas-x86_64-linux --prerelease --target "$GITHUB_SHA" \
+            --title "LAPAS [nightly]" --notes-file notes.md

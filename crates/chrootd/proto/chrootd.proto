@@ -1,0 +1,123 @@
+syntax = "proto3";
+
+package chrootd;
+
+// Operations inside the chrooted image. All paths are absolute paths inside the image.
+service Chroot {
+  rpc Write(WriteRequest) returns (IoResult);
+  rpc Chown(ChownRequest) returns (IoResult);
+  rpc Chmod(ChmodRequest) returns (IoResult);
+  rpc Delete(DeleteRequest) returns (IoResult);
+  // Describe a path, like stat(2) / lstat(2). A missing path fails with errno ENOENT.
+  rpc Stat(StatRequest) returns (StatResult);
+  // Run a process. The first input message must be `start`; the stdin of the process is closed
+  // when the input stream ends. The event stream ends with exactly one `exit` event.
+  rpc Exec(stream ExecInput) returns (stream ExecEvent);
+}
+
+// Outcome of a filesystem operation. Operation failures are reported here, not as gRPC errors.
+message IoResult {
+  bool success = 1;
+  // OS error code of a failure, if the failure has one
+  optional int32 errno = 2;
+  // human readable description of a failure (operation, path and error); empty on success
+  string message = 3;
+}
+
+message WriteRequest {
+  string path = 1;
+  bytes data = 2;
+}
+
+message ChownRequest {
+  string path = 1;
+  uint32 uid = 2;
+  uint32 gid = 3;
+}
+
+message ChmodRequest {
+  string path = 1;
+  uint32 mode = 2;
+}
+
+message DeleteRequest {
+  string path = 1;
+  // delete directories including their content
+  bool recursive = 2;
+}
+
+message StatRequest {
+  string path = 1;
+  // false: describe a symlink itself (lstat); true: describe its target (stat)
+  bool follow_symlinks = 2;
+}
+
+message StatResult {
+  IoResult result = 1;
+  // set on success
+  FileStat stat = 2;
+}
+
+enum FileType {
+  FILE_TYPE_UNSPECIFIED = 0;
+  FILE_TYPE_REGULAR = 1;
+  FILE_TYPE_DIRECTORY = 2;
+  FILE_TYPE_SYMLINK = 3;
+  FILE_TYPE_BLOCK_DEVICE = 4;
+  FILE_TYPE_CHAR_DEVICE = 5;
+  FILE_TYPE_FIFO = 6;
+  FILE_TYPE_SOCKET = 7;
+}
+
+message FileStat {
+  FileType file_type = 1;
+  // bytes; for a symlink the length of its target path
+  uint64 size = 2;
+  // permission bits including setuid/setgid/sticky, without the file type bits
+  uint32 mode = 3;
+  uint32 uid = 4;
+  uint32 gid = 5;
+  // modification time in seconds since the epoch
+  int64 mtime = 6;
+  uint64 nlink = 7;
+  // target of a symlink (only when not following symlinks)
+  string symlink_target = 8;
+}
+
+message ExecStart {
+  string program = 1;
+  repeated string args = 2;
+  // added to a minimal default environment (PATH, HOME, LANG)
+  map<string, string> env = 3;
+  // run on a pseudo terminal; all output is then reported as stdout
+  bool tty = 4;
+  WindowSize window_size = 5;
+}
+
+message WindowSize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+message ExecInput {
+  oneof input {
+    ExecStart start = 1;
+    bytes stdin = 2;
+    WindowSize resize = 3;
+  }
+}
+
+message ExecEvent {
+  oneof event {
+    bytes stdout = 1;
+    bytes stderr = 2;
+    ExitStatus exit = 3;
+  }
+}
+
+message ExitStatus {
+  oneof status {
+    int32 code = 1;
+    int32 signal = 2;
+  }
+}

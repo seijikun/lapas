@@ -1,0 +1,23 @@
+[package]
+name = "lapas-guest-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Runs inside the LAPAS guest OS: player accounts via userdb, player homes, .keep rules"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+fsutil.workspace = true
+keeprules.workspace = true
+lapas-api = { workspace = true, features = ["client"] }
+rustix = { workspace = true, features = ["event", "mount", "thread"] }
+sd-notify.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+userdb-varlink.workspace = true
+zlink = { workspace = true, features = ["service"] }
+

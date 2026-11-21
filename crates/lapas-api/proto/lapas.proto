@@ -1,0 +1,134 @@
+syntax = "proto3";
+
+package lapas.v1;
+
+// Administration API of the lapas server.
+// Over the unix socket (/run/lapas/api.socket) every call counts as authenticated. Over HTTP (native gRPC or
+// grpc-web, next to the web interface) calls need the metadata `authorization: Bearer <web password>`, except for GetUserDatabase.
+service Lapas {
+  rpc ListUsers(Empty) returns (UserList);
+  rpc AddUser(AddUserRequest) returns (User);
+  rpc DeleteUser(UserName) returns (Empty);
+  rpc SetPassword(SetPasswordRequest) returns (Empty);
+  // Unauthenticated: the complete user database for the guest agent, including password hashes.
+  rpc GetUserDatabase(Empty) returns (UserDatabase);
+
+  // Internet access for the internal network.
+  rpc GetForwarding(Empty) returns (Forwarding);
+  rpc SetForwarding(Forwarding) returns (Forwarding);
+
+  rpc ListImages(Empty) returns (ImageList);
+  // Finalize and publish the pending image (refused during an admin session).
+  rpc CommitImage(Empty) returns (Revision);
+  // Delete a published revision (refused while clients use it).
+  rpc DeleteImage(Revision) returns (Empty);
+  // Interactive shell inside the pending image, as an admin session. The first message must be `start`.
+  // Unless `no_commit` is set, the image is finalized and published when the shell exits.
+  rpc ImageShell(stream ShellInput) returns (stream ShellOutput);
+}
+
+message Empty {}
+
+message User {
+  string name = 1;
+  uint32 uid = 2;
+  optional string display_name = 3;
+  // The home disk is attached to a guest right now.
+  bool online = 4;
+}
+
+message UserList {
+  repeated User users = 1;
+}
+
+message UserName {
+  string name = 1;
+}
+
+message AddUserRequest {
+  string name = 1;
+  optional string display_name = 2;
+  string password = 3;
+}
+
+message SetPasswordRequest {
+  string name = 1;
+  string password = 2;
+}
+
+message UserRecord {
+  string name = 1;
+  uint32 uid = 2;
+  uint32 gid = 3;
+  optional string display_name = 4;
+  // SHA-512-crypt ($6$...)
+  string password_hash = 5;
+}
+
+message UserDatabase {
+  repeated UserRecord users = 1;
+  // Group of all players.
+  uint32 gid = 2;
+  string group_name = 3;
+}
+
+message Forwarding {
+  bool enabled = 1;
+}
+
+message Revision {
+  uint64 revision = 1;
+}
+
+message Image {
+  uint64 revision = 1;
+  optional uint64 parent = 2;
+  string lapas_version = 3;
+  // Unix timestamp
+  uint64 committed = 4;
+  // Clients have the revision booted right now.
+  bool in_use = 5;
+}
+
+message ImageList {
+  repeated Image images = 1;
+  bool pending = 2;
+  // An admin session (guest or shell) works on the pending image right now.
+  bool admin_session = 3;
+}
+
+message WindowSize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+message ShellStart {
+  WindowSize window_size = 1;
+  // value of TERM
+  string term = 2;
+  bool no_commit = 3;
+}
+
+message ShellInput {
+  oneof input {
+    ShellStart start = 1;
+    bytes stdin = 2;
+    WindowSize resize = 3;
+  }
+}
+
+message ShellExit {
+  // exit code of the shell, or 128 + signal
+  int32 code = 1;
+  // revision published after the shell exited
+  optional uint64 revision = 2;
+  // why publishing failed
+  optional string error = 3;
+}
+
+message ShellOutput {
+  oneof output {
+    bytes stdout = 1;
+    ShellExit exit = 2;
+  }
+}

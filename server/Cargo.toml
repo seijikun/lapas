@@ -1,0 +1,50 @@
+[package]
+name = "lapas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+bytesize.workspace = true
+chrootd.workspace = true
+clap.workspace = true
+dhcproto.workspace = true
+ext4-view.workspace = true
+fsutil.workspace = true
+getrandom.workspace = true
+hickory-resolver.workspace = true
+hickory-server.workspace = true
+humantime.workspace = true
+humantime-serde.workspace = true
+hyper-util.workspace = true
+inquire.workspace = true
+ipnet.workspace = true
+lapas-api = { workspace = true, features = ["client", "server"] }
+nbdserver.workspace = true
+reqwest.workspace = true
+rust-embed.workspace = true
+rustix = { workspace = true, features = ["termios"] }
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha-crypt.workspace = true
+sha2.workspace = true
+smart-default.workspace = true
+socket2.workspace = true
+tempfile.workspace = true
+tftp-rs.workspace = true
+tokio-stream.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tonic-web.workspace = true
+tonic.workspace = true
+tower.workspace = true
+tracing-subscriber.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+fsmanifest.workspace = true
+tar.workspace = true

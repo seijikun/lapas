@@ -1,1 +1,0 @@
-. /lapas/setupShell.sh

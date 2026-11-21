@@ -1,0 +1,20 @@
+[package]
+name = "lapas-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The LAPAS gRPC API (proto/lapas.proto) and its generated code, shared by server and guest agent"
+
+[features]
+# generate the client (`lapas_client`) and/or the server (`lapas_server`) side
+client = []
+server = []
+
+[dependencies]
+prost.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+
+[build-dependencies]
+protoc-bin-vendored.workspace = true
+tonic-prost-build.workspace = true

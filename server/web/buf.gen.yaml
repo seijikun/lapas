@@ -1,0 +1,8 @@
+# TypeScript client of ../../crates/lapas-api/proto/lapas.proto (into src/gen, not committed); `npm run generate`, runs before dev and build
+version: v2
+inputs:
+  - directory: ../../crates/lapas-api/proto
+plugins:
+  - local: protoc-gen-es
+    out: src/gen
+    opt: target=ts

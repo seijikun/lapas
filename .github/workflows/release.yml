@@ -1,31 +1,29 @@
 name: Release
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v3
-      - name: Set up Python
-        uses: actions/setup-python@v4
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # server/build.rs builds the web interface with npm in release builds
+      - uses: actions/setup-node@v4
         with:
-          python-version: 3.13
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          target: x86_64-unknown-linux-musl
-      - name: Build Installer Script and Dependencies
-        run: ./make.sh
-      - uses: "marvinpinto/action-automatic-releases@latest"
-        with:
-          repo_token: "${{ github.token }}"
-          prerelease: false
-          title: "LAPAS Installer [${{ github.ref_name }}]"
-          automatic_release_tag: "${{ github.ref_name }}"
-          files: |
-            lapas_installer.sh
+          node-version: lts/*
+      # the PAM module (built by server/build.rs) links against libpam
+      - run: sudo apt-get update && sudo apt-get install -y libpam0g-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p lapas
+      - run: cp target/release/lapas lapas-x86_64-linux
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" lapas-x86_64-linux --title "LAPAS [$GITHUB_REF_NAME]" --generate-notes

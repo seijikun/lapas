@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+import socket
+import subprocess
+import select
+import sys
+
+def configure_keepalive(sock):
+    """Configures TCP keepalive on the given socket."""
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 1)    # 1 second idle time before probing
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 1)   # 1 second interval between probes
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)     # 3 failed probes before dropping
+
+def forward_traffic(source, destination):
+    while True:
+        ready, _, _ = select.select([source, destination], [], [])
+        for sock in ready:
+            data = sock.recv(4096)
+            if not data:
+                return
+            if sock is source:
+                destination.sendall(data)
+            else:
+                source.sendall(data)
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: lapasAudioStreamRecv <port>")
+        sys.exit(1)
+
+    # Get the port for the first socket from the command-line argument
+    listenPort = int(sys.argv[1]);
+
+    # Create the first socket and listen for a connection
+    srvSocket = socket.socket(socket.AF_INET, socket.SOCK_STREAM);
+    srvSocket.bind(("0.0.0.0", listenPort));
+    srvSocket.listen(1);
+    print(f"Listening on port {listenPort}");
+
+    clientCon, clientAddr = srvSocket.accept();
+    configure_keepalive(clientCon);
+    print(f"Accepted connection from {clientAddr}");
+
+    # Create the second socket and listen for a connection
+    proxySocket = socket.socket(socket.AF_INET, socket.SOCK_STREAM);
+    proxySocket.bind(("0.0.0.0", 0));  # Bind to a random available port
+    proxySocket.listen(1);
+    proxyLocalPort = proxySocket.getsockname()[1];
+    print(f"[MEDIA PROXY] Socket listening on {proxySocket.getsockname()}");
+
+    # Spawn a subprocess to run mpv
+    rtsp_url = f"rtsp://localhost:{proxyLocalPort}";
+    print(f"[MEDIA PROXY] Starting player on socket: {rtsp_url}");
+    playerProcess = subprocess.Popen(["gst-launch-1.0", "playbin", f"uri={rtsp_url}", "uridecodebin0::source::latency=50"]);
+
+    # Accept a connection on the second socket
+    proxyCon, proxyAddr = proxySocket.accept();
+    configure_keepalive(proxyCon);
+    print(f"[MEDIA PROXY] Accepted connection from {proxyAddr}");
+
+    # Forward traffic between the two sockets
+    try:
+        forward_traffic(clientCon, proxyCon);
+    finally:
+        proxyCon.close();
+        clientCon.close();
+        srvSocket.close();
+        proxySocket.close();
+        playerProcess.terminate();  # Terminate the subprocess if still running
+        print("All sockets closed and subprocess terminated");
+
+if __name__ == "__main__":
+    main()

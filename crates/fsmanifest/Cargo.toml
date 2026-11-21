@@ -1,0 +1,13 @@
+[package]
+name = "fsmanifest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "XML manifest of a folder tree's ownership and modes, and its verification against the tree"
+
+[dependencies]
+roxmltree.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

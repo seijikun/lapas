@@ -1,0 +1,15 @@
+[package]
+name = "nbdserver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Network Block Device (NBD) protocol server with pluggable block devices and a copy-on-write overlay"
+
+[dependencies]
+async-trait.workspace = true
+bitflags.workspace = true
+misc.workspace = true
+rustix = { workspace = true, features = ["net"] }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

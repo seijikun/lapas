@@ -1,0 +1,77 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "guest/*", "server"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+# project crates
+chrootd = { path = "crates/chrootd" }
+fsutil = { path = "crates/fsutil" }
+fsmanifest = { path = "crates/fsmanifest" }
+keeprules = { path = "crates/keeprules" }
+lapas-api = { path = "crates/lapas-api" }
+misc = { path = "crates/misc" }
+nbdserver = { path = "crates/nbdserver" }
+userdb-varlink = { path = "crates/userdb-varlink" }
+
+# external crates
+anyhow = "1.0.105"
+async-trait = "0.1.92"
+axum = { version = "0.8.9", features = ["http2"] }
+bitflags = "2.13.2"
+bytesize = "2.7.0"
+clap = { version = "4.6.10", features = ["derive"] }
+dhcproto = "0.15.0"
+ext4-view = { version = "1.0.0", features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+getrandom = "0.4.3"
+hickory-resolver = "0.26.4"
+hickory-server = "0.26.4"
+humantime = "2.4.0"
+humantime-serde = "1.1.1"
+hyper = { version = "1.13.0", features = ["http2", "server", "client"] }
+hyper-util = { version = "0.1.21", features = ["http2", "server", "service", "tokio"] }
+inquire = "0.9.5"
+ipnet = { version = "2.12.2", features = ["serde"] }
+libc = "0.2.191"
+memmap2 = "0.9.12"
+pam-bindings = "0.4.0"
+prost = "0.14.6"
+protoc-bin-vendored = "3.3.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+roxmltree = "0.21"
+rust-embed = { version = "8.14.0", default-features = false, features = ["mime-guess"] }
+rustix = { git = "https://github.com/seijikun/rustix", branch = "loopdev_mountsetattr", features = ["fs", "process", "std"] }
+sd-notify = "0.5.0"
+semver = "1.0.28"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha-crypt = { version = "0.6.0", features = ["getrandom"] }
+sha2 = "0.11.2"
+smart-default = "0.7.1"
+socket2 = { version = "0.6.5", features = ["all"] }
+tar = "0.4.46"
+tempfile = "3.27.0"
+tftp-rs = { version = "0.5.0", default-features = false }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "fs", "sync", "time", "signal", "process", "io-std"] }
+tokio-stream = { version = "0.1.19", features = ["net"] }
+toml = "1.2.3"
+tonic = "0.14.9"
+tonic-prost = "0.14.9"
+tonic-prost-build = "0.14.9"
+tonic-web = "0.14.9"
+tower = { version = "0.5.3", features = ["util"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+zlink = { version = "0.9.1", default-features = false, features = ["tokio", "server", "tracing"] }
+
+[patch.crates-io]
+rustix = { git = "https://github.com/seijikun/rustix", branch = "loopdev_mountsetattr" }
+
+[profile.release]
+lto = "thin"

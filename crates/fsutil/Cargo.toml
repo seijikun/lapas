@@ -1,0 +1,10 @@
+[package]
+name = "fsutil"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Filesystem helpers: reflink copies and capability probing, FIFO reference counting"
+
+[dependencies]
+rustix = { workspace = true, features = ["event"] }
+tempfile.workspace = true

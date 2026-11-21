@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ownership and mode of every entry in res/guest (the build fails on missing or extra entries, and on
+     entries of the wrong kind). Everything here is extracted into the guestdisk on every finalization,
+     replacing existing files.
+     - <dir>, <file>, <link> (symlink): one entry each, nested like the tree
+     - uid, gid: inherited by everything below, overridable on every entry
+     - mode: of this entry only; defaults to dir-mode or file-mode of <manifest> (links have none) -->
+<manifest uid="0" gid="0" dir-mode="0755" file-mode="0644">
+	<dir name="etc">
+		<file name="bash.bashrc.local"/>
+		<dir name="dracut.conf.d">
+			<file name="99-lapas.conf"/>
+		</dir>
+		<dir name="pam.d">
+			<file name="common-session"/>
+		</dir>
+		<dir name="ssh">
+			<dir name="sshd_config.d">
+				<file name="50-lapas.conf"/>
+			</dir>
+		</dir>
+		<dir name="systemd">
+			<dir name="system">
+				<dir name="multi-user.target.wants">
+					<link name="lapas-guest-agent.service"/>
+				</dir>
+			</dir>
+		</dir>
+		<dir name="xdg">
+			<file name="PlasmaDiscoverUpdates"/>
+			<file name="README.txt"/>
+			<file name="baloofilerc"/>
+			<file name="dolphinrc"/>
+			<file name="kdeglobals"/>
+			<file name="krunnerrc"/>
+			<file name="ksmserverrc"/>
+			<file name="powerdevilrc"/>
+		</dir>
+	</dir>
+	<dir name="mnt">
+		<dir name="homeBase" uid="1000" gid="1000">
+			<file name=".bashrc"/>
+			<file name=".keep"/>
+			<dir name=".lapas">
+				<dir name="bin">
+					<file name="lapasAudioStreamRecv" mode="0755"/>
+					<file name="lapasAudioStreamSend" mode="0755"/>
+					<file name="lapasInitGoldbergSettings" mode="0755"/>
+					<file name="lapasUmuManager" mode="0755"/>
+					<file name="lapasWineManager" mode="0755"/>
+					<dir name="umgr">
+						<file name="desktopentry.py"/>
+						<file name="gpuinfo.py"/>
+						<file name="zenity.py"/>
+					</dir>
+				</dir>
+			</dir>
+			<dir name=".umuManager">
+				<dir name="hookHelpers">
+					<file name="README.txt"/>
+					<file name="files.py"/>
+					<file name="goldberg.py"/>
+					<file name="keygen.py"/>
+					<file name="progressio.py"/>
+					<file name="regedit.py"/>
+					<file name="resolution.py"/>
+					<file name="tmpfolder.py"/>
+					<file name="unpack.py"/>
+					<file name="userdata.py"/>
+				</dir>
+			</dir>
+			<dir name=".wineManager">
+				<dir name="helpers">
+					<file name="README.txt"/>
+					<file name="regedit.sh"/>
+					<file name="resolution.sh"/>
+					<file name="userdata.sh"/>
+				</dir>
+				<dir name="runners">
+					<file name="README.txt"/>
+				</dir>
+			</dir>
+		</dir>
+	</dir>
+	<dir name="usr">
+		<dir name="lib">
+			<dir name="dracut">
+				<dir name="modules.d">
+					<dir name="99lapas">
+						<file name="module-setup.sh" mode="0755"/>
+						<file name="nbd-disconnect.sh" mode="0755"/>
+					</dir>
+				</dir>
+			</dir>
+			<dir name="systemd">
+				<dir name="system">
+					<file name="lapas-guest-agent.service"/>
+				</dir>
+			</dir>
+		</dir>
+	</dir>
+</manifest>

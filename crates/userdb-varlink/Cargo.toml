@@ -1,0 +1,16 @@
+[package]
+name = "userdb-varlink"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Server side of systemd's io.systemd.UserDatabase varlink interface (userdb / nss-systemd)"
+
+[dependencies]
+futures-util.workspace = true
+serde.workspace = true
+tokio.workspace = true
+zlink = { workspace = true, features = ["service"] }
+
+[dev-dependencies]
+rustix = { workspace = true, features = ["process"] }
+serde_json.workspace = true

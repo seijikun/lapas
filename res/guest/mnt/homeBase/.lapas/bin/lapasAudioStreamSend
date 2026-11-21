@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+import os;
+import socket;
+import sys;
+import gi;
+gi.require_version('Gst', '1.0');
+gi.require_version('GstRtspServer', '1.0');
+gi.require_version("Gio", "2.0");
+from gi.repository import Gio, Gst, GstRtspServer, GstRtsp, GLib;
+
+class AudioSourceHelper:
+    @staticmethod
+    def get_gst_audiosource_launch():
+        # Create a device monitor
+        device_monitor = Gst.DeviceMonitor();
+        device_monitor.add_filter("Audio/Source", Gst.Caps.from_string("audio/x-raw"));
+
+        # Get the list of devices
+        devices = device_monitor.get_devices();
+        for device in devices:
+            deviceName = device.get_name();
+            properties = device.get_properties();
+
+            if properties.has_field('device.class') and properties.get_string('device.class') == 'monitor':
+                if deviceName.startswith('pulse'):
+                    internal_name = device.get_property("internal-name");
+                    return f'pulsesrc do-timestamp=true device="{internal_name}"';
+
+        return None;
+
+class AudioStreamFactory(GstRtspServer.RTSPMediaFactory):
+    def __init__(self, audioSrcLaunch):
+        super().__init__()
+        self.set_shared(False)
+        self.set_latency(50)
+        self.set_do_retransmission(True)
+        self.set_retransmission_time(100)
+        self.set_stop_on_disconnect(True)
+        self.set_profiles(GstRtsp.RTSPProfile.AVPF)
+        self.set_launch(f'{audioSrcLaunch} ! audioconvert ! audioresample ! opusenc ! rtpopuspay name=pay0 pt=96');
+
+    def do_configure(self, rtsp_media):
+        rtsp_media.set_protocols(GstRtsp.RTSPLowerTrans.TCP);
+
+class AudioRTSPServer:
+    def __init__(self, audioSrcLaunch):
+        # Create an RTSP server
+        self.server = GstRtspServer.RTSPServer();
+        self.server.set_address("127.0.0.1"); # we don't want this to work, we use our own socket!
+        self.server.set_service("0/tcp");
+
+        # Create source factory
+        factory = AudioStreamFactory(audioSrcLaunch);
+
+        # Attach the factory to a mount point
+        self.server.get_mount_points().add_factory("/", factory);
+
+        # Start the server
+        self.server.attach(None);
+    def takeClient(self, client_socket, client_addr):
+        if self.server.transfer_connection(client_socket, client_addr[0], client_addr[1], None) == False:
+            raise Exception("Failed to handover connection to gst!");
+
+if __name__ == "__main__":
+    # Initialize GStreamer
+    Gst.init(None);
+    loop = GLib.MainLoop();
+
+    if len(sys.argv) < 3:
+        print("Usage: lapasAudioStreamSend <targetHost> <targetPort>");
+        sys.exit(1);
+
+    targetHost = str(sys.argv[1]);
+    targetPort = int(sys.argv[2]);
+
+    # find audio monitor device to stream
+    audioMonitorLaunch = AudioSourceHelper.get_gst_audiosource_launch();
+    if audioMonitorLaunch == None:
+        print("No audio monitor device fount");
+        sys.exit(1);
+
+    # connect to audio server
+    client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM);
+    client_socket.connect((targetHost, targetPort));
+    gioSocket = Gio.Socket.new_from_fd(client_socket.fileno());
+
+    rtspServer = AudioRTSPServer(audioMonitorLaunch);
+    print("Handing over connection to rtsp server");
+    rtspServer.takeClient(gioSocket, [targetHost, targetPort]);
+    try:
+        loop.run();
+    except KeyboardInterrupt:
+        print("\nShutting down RTSP server.")
