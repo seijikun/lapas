@@ -5,6 +5,7 @@ Ideas and known limitations that are deliberately out of scope for now.
 ## nbdserver
 - **Read performance**: reads use blocking `pread` on tokio's blocking pool. io_uring (`tokio-uring`) or
   `preadv2` with `RWF_NOWAIT` (fast path for page-cache hits without a thread hop) could reduce latency.
+- **KNOWN ISSUE**: nbd-client's `-persist` flag is currently broken. See: https://github.com/NetworkBlockDevice/nbd/issues/93
 
 ## Guest resources (res/guest)
 - **All bundled files are replaced on every finalization**, overwriting admin changes in the guest. Affects
