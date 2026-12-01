@@ -21,7 +21,7 @@ static GUEST_BUNDLE_INITIAL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/g
 pub const NETBOOT_DIR: &str = "/boot";
 /// What finalization recreates in [`NETBOOT_DIR`] next to `grub2/`; the rest of /boot (kernels,
 /// initrds) is the distro's. `grub2/` itself is kept: grub2-mknetdir replaces only the files it
-/// generates (modules, core images), so files of others (e.g. themes) stay.
+/// generates (modules, core images), so files of others (e.g. themes, the grub.cfg hooks) stay.
 const NETBOOT_FILES: [&str; 3] = ["/boot/shim.efi", "/boot/grub.efi", "/boot/MokManager.efi"];
 /// The guest agent, bundled from the guest crate (see build.rs).
 const AGENT: &str = "/usr/lib/lapas/lapas-guest-agent";

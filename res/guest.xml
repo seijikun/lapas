@@ -8,6 +8,14 @@
      - mode: of this entry only; defaults to dir-mode or file-mode of <manifest> (links have none)
      - overwrite: "true" (default) or "false"; on <file> and <link> only, not inherited -->
 <manifest uid="0" gid="0" dir-mode="0755" file-mode="0644">
+	<dir name="boot">
+		<dir name="grub2">
+			<dir name="cfghooks">
+				<file name="README.txt"/>
+				<file name="init" overwrite="false"/>
+			</dir>
+		</dir>
+	</dir>
 	<dir name="etc">
 		<file name="bash.bashrc.local"/>
 		<dir name="dracut.conf.d">

@@ -39,6 +39,10 @@ const CMDLINE: &str = "rd.neednet=1 ip=dhcp rw console=ttyS0,115200 console=tty0
 const GRUB_HEADER: &str = "set default=user\nset timeout=5\n\
 	if serial --unit=0 --speed=115200; then\n\tterminal_input --append serial\n\tterminal_output --append serial\nfi\n";
 
+/// Folder of the grub.cfg hooks (see `res/guest/boot/grub2/cfghooks`). Like the kernel paths of the
+/// entries, relative to the TFTP root: `/boot` of the latest revision.
+const GRUB_HOOKS_DIR: &str = "/grub2/cfghooks";
+
 /// Largest RFC 7440 window a client may negotiate. UEFI firmware asks for one (shim and grub), GRUB
 /// itself does not.
 const MAX_WINDOW_SIZE: u16 = 64;
@@ -187,7 +191,7 @@ impl Handler {
 		self.store.latest()?.context("there is no published revision")
 	}
 
-	/// The GRUB menu, with entries booting the latest revision.
+	/// The GRUB menu, with entries booting the latest revision; the `init` hook comes right before them.
 	fn grub_cfg(&self) -> Result<String> {
 		let latest = self.latest()?;
 		let (server, api_port) = (self.server, self.api_port);
@@ -209,7 +213,7 @@ impl Handler {
 			&format!("user/{latest}/guestdisk.img"),
 		);
 		let admin = entry("LAPAS Admin", "admin", "admin", "admin/guestdisk.img");
-		Ok(format!("{GRUB_HEADER}\n{user}\n{admin}"))
+		Ok(format!("{GRUB_HEADER}\nsource {GRUB_HOOKS_DIR}/init\n\n{user}\n{admin}"))
 	}
 }
 

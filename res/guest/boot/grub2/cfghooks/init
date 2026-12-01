@@ -1,0 +1,19 @@
+# LAPAS grub.cfg hook: init
+#
+# This file is sourced by the grub.cfg the LAPAS server generates, right before the menu entries
+# start: after LAPAS' own settings (default entry, timeout, serial console), so it may change them.
+# It contains GRUB script commands (see the GRUB manual) and is shared by all clients.
+#
+# It can e.g. be used to customize the boot menu's theme. Paths are relative to /boot folder.
+#
+#   insmod all_video
+#   insmod gfxterm
+#   insmod png
+#   set gfxmode=auto
+#   terminal_output --append gfxterm
+#   loadfont /lapas-theme/font.pf2
+#   set theme=/lapas-theme/theme.txt
+#
+# Or change the menu's behavior:
+#
+#   set timeout=10
