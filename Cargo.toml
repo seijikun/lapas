@@ -34,7 +34,12 @@ hickory-server = "0.26.4"
 humantime = "2.4.0"
 humantime-serde = "1.1.1"
 hyper = { version = "1.13.0", features = ["http2", "server", "client"] }
-hyper-util = { version = "0.1.21", features = ["http2", "server", "service", "tokio"] }
+hyper-util = { version = "0.1.21", features = [
+    "http2",
+    "server",
+    "service",
+    "tokio",
+] }
 inquire = "0.9.5"
 ipnet = { version = "2.12.2", features = ["serde"] }
 libc = "0.2.191"
@@ -42,10 +47,18 @@ memmap2 = "0.9.12"
 pam-bindings = "0.4.0"
 prost = "0.14.6"
 protoc-bin-vendored = "3.3.0"
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+reqwest = { version = "0.13.5", default-features = false, features = [
+    "rustls",
+] }
 roxmltree = "0.21"
-rust-embed = { version = "8.14.0", default-features = false, features = ["mime-guess"] }
-rustix = { git = "https://github.com/seijikun/rustix", branch = "loopdev_mountsetattr", features = ["fs", "process", "std"] }
+rust-embed = { version = "8.14.0", default-features = false, features = [
+    "mime-guess",
+] }
+rustix = { git = "https://github.com/seijikun/rustix", branch = "loopdev_mountsetattr", features = [
+    "fs",
+    "process",
+    "std",
+] }
 sd-notify = "0.5.0"
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -58,7 +71,18 @@ tar = "0.4.46"
 tempfile = "3.27.0"
 tftp-rs = { version = "0.5.0", default-features = false }
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "fs", "sync", "time", "signal", "process", "io-std"] }
+tokio = { version = "1.54.1", features = [
+    "rt-multi-thread",
+    "macros",
+    "net",
+    "io-util",
+    "fs",
+    "sync",
+    "time",
+    "signal",
+    "process",
+    "io-std",
+] }
 tokio-stream = { version = "0.1.19", features = ["net"] }
 toml = "1.2.3"
 tonic = "0.14.9"
@@ -68,7 +92,11 @@ tonic-web = "0.14.9"
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-zlink = { version = "0.9.1", default-features = false, features = ["tokio", "server", "tracing"] }
+zlink = { version = "0.9.1", default-features = false, features = [
+    "tokio",
+    "server",
+    "tracing",
+] }
 
 [patch.crates-io]
 rustix = { git = "https://github.com/seijikun/rustix", branch = "loopdev_mountsetattr" }
