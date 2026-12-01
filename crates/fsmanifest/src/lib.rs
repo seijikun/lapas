@@ -4,6 +4,7 @@
 //! <manifest uid="0" gid="0" dir-mode="0755" file-mode="0644">
 //!   <dir name="etc">
 //!     <file name="motd"/>
+//!     <file name="issue" overwrite="false"/>
 //!   </dir>
 //!   <dir name="home" uid="1000" gid="1000">
 //!     <file name="run.sh" mode="0755"/>
@@ -16,6 +17,8 @@
 //! - `uid` and `gid` are inherited by everything below the entry that sets them.
 //! - `mode` applies to its entry only and defaults to the root's `dir-mode` or `file-mode`; links have
 //!   none (symlinks are always `0777`).
+//! - `overwrite="false"` on a `<file>` or `<link>` marks it as only initially created: whoever installs
+//!   the tree keeps an existing one instead of replacing it. Defaults to `true`; not inherited.
 //!
 //! [`Manifest::verify`] checks that a folder holds exactly the manifest's entries, each of its kind.
 
@@ -44,6 +47,9 @@ pub struct Entry {
 	pub uid: u32,
 	pub gid: u32,
 	pub mode: u32,
+	/// Replace an existing entry when installing the tree; if false, only create it when missing.
+	/// Always true for folders.
+	pub overwrite: bool,
 }
 
 /// The entries by path relative to the tree's root (`etc/motd`), sorted: every folder comes before its
@@ -151,8 +157,8 @@ impl Parser<'_> {
 			let (kind, allowed): (_, &[_]) = match node.tag_name().name() {
 				_ if !node.is_element() => return Err(error(node, "unexpected text".into())),
 				"dir" => (Kind::Dir, &["name", "uid", "gid", "mode"]),
-				"file" => (Kind::File, &["name", "uid", "gid", "mode"]),
-				"link" => (Kind::Link, &["name", "uid", "gid"]),
+				"file" => (Kind::File, &["name", "uid", "gid", "mode", "overwrite"]),
+				"link" => (Kind::Link, &["name", "uid", "gid", "overwrite"]),
 				other => return Err(error(node, format!("unknown element <{other}>"))),
 			};
 			check_attributes(node, allowed).map_err(|e| error(node, e))?;
@@ -170,12 +176,18 @@ impl Parser<'_> {
 				Kind::File => get("mode")?.unwrap_or(self.file_mode),
 				Kind::Link => 0o777,
 			};
+			let overwrite = match node.attribute("overwrite") {
+				None | Some("true") => true,
+				Some("false") => false,
+				Some(value) => return Err(error(node, format!("invalid overwrite={value:?}"))),
+			};
 			let path = if prefix.is_empty() { name.to_owned() } else { format!("{prefix}/{name}") };
 			let entry = Entry {
 				kind,
 				uid: owner.0,
 				gid: owner.1,
 				mode,
+				overwrite,
 			};
 			if entries.insert(path.clone(), entry).is_some() {
 				return Err(error(node, format!("duplicate entry {path}")));
@@ -237,14 +249,20 @@ mod tests {
 	<dir name="home" uid="1000" gid="100" mode="0700">
 		<file name="run.sh" mode="0755"/>
 		<dir name="sub">
-			<file name="data" gid="5"/>
+			<file name="data" gid="5" overwrite="false"/>
 		</dir>
-		<link name="latest"/>
+		<link name="latest" overwrite="true"/>
 	</dir>
 </manifest>"#;
 
 	fn entry(kind: Kind, uid: u32, gid: u32, mode: u32) -> Entry {
-		Entry { kind, uid, gid, mode }
+		Entry {
+			kind,
+			uid,
+			gid,
+			mode,
+			overwrite: true,
+		}
 	}
 
 	#[test]
@@ -258,7 +276,11 @@ mod tests {
 			("home/latest", entry(Kind::Link, 1000, 100, 0o777)),
 			("home/run.sh", entry(Kind::File, 1000, 100, 0o755)),
 			("home/sub", entry(Kind::Dir, 1000, 100, 0o755)),
-			("home/sub/data", entry(Kind::File, 1000, 5, 0o644)),
+			// overwrite isn't inherited either
+			("home/sub/data", Entry {
+				overwrite: false,
+				..entry(Kind::File, 1000, 5, 0o644)
+			}),
 		];
 		let entries: Vec<_> = manifest.entries.iter().map(|(p, e)| (p.as_str(), e.clone())).collect();
 		assert_eq!(entries, expected);
@@ -272,6 +294,10 @@ mod tests {
 			(r#"<file name="a" mode="0899"/>"#, 2, r#"invalid mode="0899""#),
 			(r#"<file name="a" mode="10000"/>"#, 2, r#"invalid mode="10000""#),
 			(r#"<file name="a" uid="-1"/>"#, 2, r#"invalid uid="-1""#),
+			(r#"<file name="a" overwrite="no"/>"#, 2, r#"invalid overwrite="no""#),
+			(
+				r#"<dir name="a" overwrite="false"/>"#, 2, r#"unknown attribute "overwrite" on <dir>"#,
+			),
 			(r#"<link name="a" mode="0755"/>"#, 2, r#"unknown attribute "mode" on <link>"#),
 			("<file name=\"a\"/>\n<file name=\"a\"/>", 3, "duplicate entry a"),
 			(r#"<file name="a"><file name="b"/></file>"#, 2, "<file> can't have children"),

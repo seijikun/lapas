@@ -10,8 +10,11 @@ use crate::{datadir::DataDir, env};
 // ###############################################################
 // # CONSTANTS
 
-/// `res/guest` with ownership and modes from `res/guest.xml` (see build.rs).
+/// `res/guest` with ownership and modes from `res/guest.xml` (see build.rs): what replaces existing
+/// files, including all folders.
 static GUEST_BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/guest.tar"));
+/// The files of `res/guest` marked `overwrite="false"`: only created if missing, so admins may edit them.
+static GUEST_BUNDLE_INITIAL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/guest-initial.tar"));
 
 /// Root of everything the TFTP server serves: grub2-mknetdir puts grub into `/boot/grub2/<platform>/`
 /// (like a local install), the signed shim/grub/MokManager lie next to `grub2/`.
@@ -60,12 +63,19 @@ pub async fn finalize(dir: &DataDir, image: &Path) -> Result<()> {
 		.await?;
 
 	// after the netboot files, so the bundle may add files to grub2/; before everything
-	// that uses the bundle (guest agent, .keep rules, dracut module)
+	// that uses the bundle (guest agent, .keep rules, dracut module). The replaced files first: they
+	// bring the folders.
 	tracing::info!("extracting bundled guest files");
 	chroot
 		.run(
 			ExecSpec::new("tar").args(["-x", "-p", "--numeric-owner", "--overwrite", "-C", "/"]),
 			GUEST_BUNDLE,
+		)
+		.await?;
+	chroot
+		.run(
+			ExecSpec::new("tar").args(["-x", "-p", "--numeric-owner", "--skip-old-files", "-C", "/"]),
+			GUEST_BUNDLE_INITIAL,
 		)
 		.await?;
 

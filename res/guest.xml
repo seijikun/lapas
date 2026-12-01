@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Ownership and mode of every entry in res/guest (the build fails on missing or extra entries, and on
      entries of the wrong kind). Everything here is extracted into the guestdisk on every finalization,
-     replacing existing files.
+     replacing existing files, except for files and links with overwrite="false": those are only created
+     if missing, so admins may customize them.
      - <dir>, <file>, <link> (symlink): one entry each, nested like the tree
      - uid, gid: inherited by everything below, overridable on every entry
-     - mode: of this entry only; defaults to dir-mode or file-mode of <manifest> (links have none) -->
+     - mode: of this entry only; defaults to dir-mode or file-mode of <manifest> (links have none)
+     - overwrite: "true" (default) or "false"; on <file> and <link> only, not inherited -->
 <manifest uid="0" gid="0" dir-mode="0755" file-mode="0644">
 	<dir name="etc">
 		<file name="bash.bashrc.local"/>
