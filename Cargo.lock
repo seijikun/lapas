@@ -289,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "chrootd"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "hyper",
  "hyper-util",
@@ -726,7 +726,7 @@ checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
 name = "fsmanifest"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "roxmltree",
  "tempfile",
@@ -735,7 +735,7 @@ dependencies = [
 
 [[package]]
 name = "fsutil"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "rustix",
  "tempfile",
@@ -1373,14 +1373,14 @@ dependencies = [
 
 [[package]]
 name = "keeprules"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "lapas"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1427,7 +1427,7 @@ dependencies = [
 
 [[package]]
 name = "lapas-api"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "prost",
  "protoc-bin-vendored",
@@ -1438,7 +1438,7 @@ dependencies = [
 
 [[package]]
 name = "lapas-guest-agent"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1576,7 +1576,7 @@ dependencies = [
 
 [[package]]
 name = "misc"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "memmap2",
 ]
@@ -1606,7 +1606,7 @@ checksum = "1d87ecb2933e8aeadb3e3a02b828fed80a7528047e68b4f424523a0981a3a084"
 
 [[package]]
 name = "nbdserver"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "async-trait",
  "bitflags",
@@ -1681,7 +1681,7 @@ dependencies = [
 
 [[package]]
 name = "pam-lapas"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "libc",
  "pam-bindings",
@@ -3156,7 +3156,7 @@ dependencies = [
 
 [[package]]
 name = "userdb-varlink"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "futures-util",
  "rustix",
