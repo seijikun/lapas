@@ -16,9 +16,10 @@ static GUEST_BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/guest.tar
 /// Root of everything the TFTP server serves: grub2-mknetdir puts grub into `/boot/grub2/<platform>/`
 /// (like a local install), the signed shim/grub/MokManager lie next to `grub2/`.
 pub const NETBOOT_DIR: &str = "/boot";
-/// What finalization recreates in [`NETBOOT_DIR`]; the rest of /boot (kernels, initrds) is the distro's.
-/// All of `grub2/` goes: grub2-mknetdir recreates it, and the TFTP server generates grub.cfg itself.
-const NETBOOT_FILES: [&str; 4] = ["/boot/grub2", "/boot/shim.efi", "/boot/grub.efi", "/boot/MokManager.efi"];
+/// What finalization recreates in [`NETBOOT_DIR`] next to `grub2/`; the rest of /boot (kernels,
+/// initrds) is the distro's. `grub2/` itself is kept: grub2-mknetdir replaces only the files it
+/// generates (modules, core images), so files of others (e.g. themes) stay.
+const NETBOOT_FILES: [&str; 3] = ["/boot/shim.efi", "/boot/grub.efi", "/boot/MokManager.efi"];
 /// The guest agent, bundled from the guest crate (see build.rs).
 const AGENT: &str = "/usr/lib/lapas/lapas-guest-agent";
 const SIGNED_EFI: [&str; 3] = ["/usr/share/efi/x86_64/shim.efi", "/usr/share/efi/x86_64/grub.efi", "/usr/share/efi/x86_64/MokManager.efi"];
@@ -58,7 +59,7 @@ pub async fn finalize(dir: &DataDir, image: &Path) -> Result<()> {
 		)
 		.await?;
 
-	// after the netboot files, so the bundle may add files to the recreated grub2/; before everything
+	// after the netboot files, so the bundle may add files to grub2/; before everything
 	// that uses the bundle (guest agent, .keep rules, dracut module)
 	tracing::info!("extracting bundled guest files");
 	chroot
