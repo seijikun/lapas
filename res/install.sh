@@ -66,14 +66,13 @@ section "Installing base system"
 in_guest zypper --non-interactive addlock -t package wicked-service firewalld yast2
 in_guest zypper --non-interactive install -y -l --force-resolution \
 	branding-upstream grub2 grub2-x86_64-efi grub2-i386-pc shim dracut nbd \
-	patterns-base-base NetworkManager systemd-resolved openssh-server
+	patterns-base-enhanced_base NetworkManager systemd-resolved openssh-server
 # The kernel package builds the initrd in its %post: everything the netboot initrd includes (nbd,
 # NetworkManager) has to be installed by then, so the kernel comes in its own, later transaction.
 in_guest zypper --non-interactive install -y -l --force-resolution kernel-default
 
 section "Installing desktop and gaming software"
 in_guest zypper --non-interactive addlock -t pattern kde_internet kde_pim kde_games kde_office kde_yast games office
-in_guest zypper --non-interactive addrepo --refresh https://download.opensuse.org/repositories/games/openSUSE_Tumbleweed/games.repo
 in_guest zypper --non-interactive --gpg-auto-import-keys refresh
 in_guest zypper --non-interactive install -y -l --force-resolution \
 	patterns-kde-kde gstreamer-plugins-bad gstreamer-plugins-ugly gstreamer-plugins-vaapi \
