@@ -147,9 +147,12 @@ impl ImageStore {
 	/// Finalize the pending image and publish it as new revision.
 	pub async fn commit_pending(&self) -> Result<Revision> {
 		ensure!(self.has_pending(), "there is no pending image");
-		finalize::finalize(&self.dir, &self.pending_image())
+		finalize::prepare(&self.dir, &self.pending_image())
 			.await
-			.context("finalizing the pending image")?;
+			.context("preparing the pending image")?;
+		finalize::sanitize(&self.dir, &self.pending_image())
+			.await
+			.context("applying the .keep rules")?;
 
 		let rev = self.allocate_revision()?;
 		let meta_path = self.dir.pending().join(GUESTDISK_META);

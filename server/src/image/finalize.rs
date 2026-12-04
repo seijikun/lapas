@@ -1,4 +1,6 @@
-//! Guestdisk finalization: everything lapas needs inside an image before it is published.
+//! What lapas does inside an image before it is published:
+//! - [`prepare`]: everything a guest needs to boot from it (netboot files, bundled guest files, initrds)
+//! - [`sanitize`]: the base home's `.keep` cleanup, only on what players boot
 
 use std::path::Path;
 
@@ -38,8 +40,8 @@ pub async fn spawn_chroot(dir: &DataDir, image: &Path) -> Result<(Chroot, tempfi
 	Ok((chroot, scratch))
 }
 
-/// Prepare `image` for publishing: netboot files, bundled guest files, base home `.keep` rules and initrds.
-pub async fn finalize(dir: &DataDir, image: &Path) -> Result<()> {
+/// Make `image` bootable with this lapas version: netboot files, bundled guest files and initrds.
+pub async fn prepare(dir: &DataDir, image: &Path) -> Result<()> {
 	let (chroot, _scratch) = spawn_chroot(dir, image).await?;
 
 	tracing::info!("preparing netboot files");
@@ -63,7 +65,7 @@ pub async fn finalize(dir: &DataDir, image: &Path) -> Result<()> {
 		.await?;
 
 	// after the netboot files, so the bundle may add files to grub2/; before everything
-	// that uses the bundle (guest agent, .keep rules, dracut module). The replaced files first: they
+	// that uses the bundle (dracut module, the guest agent in sanitize). The replaced files first: they
 	// bring the folders.
 	tracing::info!("extracting bundled guest files");
 	chroot
@@ -79,15 +81,6 @@ pub async fn finalize(dir: &DataDir, image: &Path) -> Result<()> {
 		)
 		.await?;
 
-	// shared by all players: only what the base layer rules keep
-	tracing::info!("applying the base home's .keep rules");
-	chroot
-		.run(
-			ExecSpec::new(AGENT).args(["keep", "base", "/mnt/homeBase/.keep", "/mnt/homeBase"]),
-			tokio::io::empty(),
-		)
-		.await?;
-
 	// the initrd contains bundled files (dracut config and the lapas module)
 	tracing::info!("rebuilding initrds");
 	chroot
@@ -100,6 +93,21 @@ pub async fn finalize(dir: &DataDir, image: &Path) -> Result<()> {
 	// every booting client generates its own machine-id (admin sessions would otherwise persist one)
 	chroot.write("/etc/machine-id", "").await?;
 
+	chroot.close().await?;
+	Ok(())
+}
+
+/// Apply the base home's `.keep` rules to the prepared `image`: the base home is shared by all
+/// players, so only what the base layer rules keep stays.
+pub async fn sanitize(dir: &DataDir, image: &Path) -> Result<()> {
+	let (chroot, _scratch) = spawn_chroot(dir, image).await?;
+	tracing::info!("applying the base home's .keep rules");
+	chroot
+		.run(
+			ExecSpec::new(AGENT).args(["keep", "base", "/mnt/homeBase/.keep", "/mnt/homeBase"]),
+			tokio::io::empty(),
+		)
+		.await?;
 	chroot.close().await?;
 	Ok(())
 }
