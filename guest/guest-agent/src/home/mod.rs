@@ -49,7 +49,7 @@ pub struct Homes {
 	records: Arc<RwLock<Records>>,
 	/// Read ends of the reference FIFOs of all mounted homes. Locked while a home is mounted or
 	/// unmounted, so the watchers never take apart a home that is referenced meanwhile.
-	references: Mutex<HashMap<String, Arc<AsyncFd<OwnedFd>>>>,
+	references: Mutex<HashMap<String, Arc<OwnedFd>>>,
 }
 
 impl Homes {
@@ -85,7 +85,7 @@ impl Homes {
 	}
 
 	/// Open the reference FIFO of `user` (created if needed) and watch it.
-	fn watch_reference_fifo(self: &Arc<Self>, references: &mut HashMap<String, Arc<AsyncFd<OwnedFd>>>, user: &str) -> Result<()> {
+	fn watch_reference_fifo(self: &Arc<Self>, references: &mut HashMap<String, Arc<OwnedFd>>, user: &str) -> Result<()> {
 		let read = Arc::new(open_reference_reader(&reference_fifo_path(user))?);
 		references.insert(user.to_owned(), read.clone());
 		tokio::spawn(self.clone().unmount_when_unreferenced(user.to_owned(), read));
@@ -93,15 +93,11 @@ impl Homes {
 	}
 
 	/// Unmount the home of `user` whenever it stays unreferenced; ends once it is unmounted.
-	async fn unmount_when_unreferenced(self: Arc<Self>, user: String, read: Arc<AsyncFd<OwnedFd>>) {
+	async fn unmount_when_unreferenced(self: Arc<Self>, user: String, read: Arc<OwnedFd>) {
 		loop {
-			// until the last reference is gone
-			loop {
-				let Ok(mut ready) = read.readable().await else { return };
-				if !is_referenced(&read) {
-					break;
-				}
-				ready.clear_ready();
+			if let Err(e) = wait_until_unreferenced(&read).await {
+				tracing::error!(user, error = %e, "watching the home references failed");
+				return;
 			}
 			loop {
 				let mut references = self.references.lock().await;
@@ -134,11 +130,23 @@ impl Homes {
 	}
 }
 
-/// The read end of the reference FIFO `path` (see [`fsutil::fifo`]), registered with tokio.
-fn open_reference_reader(path: &Path) -> Result<AsyncFd<OwnedFd>> {
-	let reader = fifo::open_fifo_read_end(path).with_context(|| format!("opening {}", path.display()))?;
-	// SAFETY: an OwnedFd always returns the fd it owns, and keeps it open until dropped
-	Ok(unsafe { AsyncFd::register_with_interest(reader, Interest::READABLE) }.map_err(|e| e.into_parts().1)?)
+/// The read end of the reference FIFO `path` (see [`fsutil::fifo`]).
+fn open_reference_reader(path: &Path) -> Result<OwnedFd> {
+	fifo::open_fifo_read_end(path).with_context(|| format!("opening {}", path.display()))
+}
+
+/// Wait until the reference FIFO `read` has no references (returns right away if it has none).
+async fn wait_until_unreferenced(read: &OwnedFd) -> std::io::Result<()> {
+	while is_referenced(read) {
+		// registered anew for every wait: tokio keeps a hangup for good once seen (it never clears
+		// READ_CLOSED), so one registration would report the hangup of an earlier unreferenced
+		// moment forever and turn this into a busy loop. A new registration reports the current
+		// state: a hangup since the check above shows right away, else it waits for the next.
+		// SAFETY: an OwnedFd always returns the fd it owns, and keeps it open until dropped
+		let fd = unsafe { AsyncFd::register_with_interest(read.try_clone()?, Interest::READABLE) }.map_err(|e| e.into_parts().1)?;
+		fd.readable().await?.clear_ready();
+	}
+	Ok(())
 }
 
 /// A new reference: a write end of the reference FIFO `path`.
@@ -147,8 +155,8 @@ fn open_new_reference(path: &Path) -> Result<OwnedFd> {
 }
 
 /// Whether the home of the reference FIFO `read` is referenced.
-fn is_referenced(read: &AsyncFd<OwnedFd>) -> bool {
-	fifo::fifo_has_writers(read.get_ref()).unwrap_or(true)
+fn is_referenced(read: &OwnedFd) -> bool {
+	fifo::fifo_has_writers(read).unwrap_or(true)
 }
 
 /// The reference FIFO of `user`'s home.
@@ -212,33 +220,45 @@ impl Interface {
 mod tests {
 	use super::*;
 
-	/// The watcher wakes up whenever the last reference is closed (the counting itself is tested in
+	/// Waiting for the last reference to close wakes up whenever it is closed, and waits idly while
+	/// references are open, also after an earlier hangup (the counting itself is tested in
 	/// `fsutil::fifo`).
 	#[tokio::test]
-	async fn watcher_wakes_up_without_references() {
+	async fn waits_until_unreferenced() {
 		let dir = std::env::temp_dir().join(format!("lapas-home-ref-test-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&dir);
 		std::fs::create_dir(&dir).unwrap();
 		let path = dir.join("player.ref");
-		let wakes_up = async |read: &AsyncFd<OwnedFd>| {
-			let ready = tokio::time::timeout(Duration::from_secs(1), read.readable()).await;
-			ready.expect("no wakeup").unwrap().clear_ready();
-		};
-
 		let read = open_reference_reader(&path).unwrap();
-		let (first, second) = (open_new_reference(&path).unwrap(), open_new_reference(&path).unwrap());
-		drop(first);
-		assert!(is_referenced(&read));
-		drop(second);
-		wakes_up(&read).await;
-		assert!(!is_referenced(&read));
+		// starts unreferenced (a hangup)
+		tokio::time::timeout(Duration::from_secs(1), wait_until_unreferenced(&read))
+			.await
+			.unwrap()
+			.unwrap();
 
-		// again for a later reference
-		let again = open_new_reference(&path).unwrap();
-		assert!(is_referenced(&read));
-		drop(again);
-		wakes_up(&read).await;
-		assert!(!is_referenced(&read));
+		for _ in 0..2 {
+			let (first, second) = (open_new_reference(&path).unwrap(), open_new_reference(&path).unwrap());
+			drop(first);
+			let started = cpu_time();
+			let waiting = tokio::time::timeout(Duration::from_millis(500), wait_until_unreferenced(&read)).await;
+			assert!(waiting.is_err(), "woke up while referenced");
+			assert!(cpu_time() - started < Duration::from_millis(100), "busy waiting");
+			drop(second);
+			tokio::time::timeout(Duration::from_secs(1), wait_until_unreferenced(&read))
+				.await
+				.expect("no wakeup")
+				.unwrap();
+			assert!(!is_referenced(&read));
+		}
 		std::fs::remove_dir_all(&dir).unwrap();
+	}
+
+	/// CPU time used by this process.
+	fn cpu_time() -> Duration {
+		// utime and stime (fields 14 and 15 of /proc/self/stat), in clock ticks of 10 ms
+		let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+		let fields: Vec<&str> = stat.rsplit_once(')').unwrap().1.split_whitespace().collect();
+		let ticks: u64 = fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap();
+		Duration::from_millis(ticks * 10)
 	}
 }
