@@ -323,7 +323,7 @@ The resulting binary `target/release/lapas` contains everything: the services, t
     - Setup your network config (e.g. by creating a bond for the internal network)
     - Configure an internal IP range on the internal NIC (default is `192.168.42.1/24`). Be careful about 10.0.0.0/8 with older games
 - Run **(as root)** `lapas setup <path>` to seetup the lapas environment in `<path>`. This:
-	- asks for the configuration (NICs, internal address and DHCP range, password, home disk size, and the guest's keymap, locale and timezone),
+	- asks for the configuration (NICs, internal address and DHCP range, password, home disk size, and the guest's console keymap, X11 keyboard layout, locale and timezone),
 	- downloads the newest openSUSE Tumbleweed appliance image and installs the guest OS into the initial guestdisk,
 	- finalizes it into revision `1`,
 	- writes `lapas.toml`,

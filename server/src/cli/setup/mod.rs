@@ -82,6 +82,7 @@ pub async fn run(folder: PathBuf) -> Result<()> {
 		("LAPAS_GUEST_FS_UUID", GUEST_FS_UUID),
 		("LAPAS_GUEST_ROOT_PASSWORD", answers.config.guest.root_password.as_str()),
 		("LAPAS_GUEST_KEYMAP", answers.keymap.as_str()),
+		("LAPAS_GUEST_X11_LAYOUT", answers.x11_layout.as_str()),
 		("LAPAS_GUEST_LOCALE", answers.locale.as_str()),
 		("LAPAS_GUEST_TIMEZONE", answers.timezone.as_str()),
 	];

@@ -20,6 +20,8 @@ const NO_UPSTREAM: &str = "(none - no internet forwarding)";
 pub struct Answers {
 	pub config: Config,
 	pub keymap: String,
+	/// X11 keyboard layout (desktop and login screen), e.g. `de`.
+	pub x11_layout: String,
 	pub locale: String,
 	pub timezone: String,
 }
@@ -81,6 +83,10 @@ pub fn ask() -> Result<Answers> {
 	let keymap = Text::new("Guest console keymap:")
 		.with_default(&host_setting("/etc/vconsole.conf", "KEYMAP").unwrap_or("us".into()))
 		.prompt()?;
+	// separate from the console keymap: Xorg (e.g. the login screen) knows nothing about the latter
+	let x11_layout = Text::new("Guest X11 keyboard layout (desktop and login screen):")
+		.with_default(&host_x11_layout().unwrap_or("us".into()))
+		.prompt()?;
 	let locale = Text::new("Guest locale:")
 		.with_default(
 			&host_setting("/etc/locale.conf", "LANG")
@@ -100,13 +106,14 @@ pub fn ask() -> Result<Answers> {
 			..config.clone()
 		})?
 	);
-	println!("guest keymap: {keymap}, locale: {locale}, timezone: {timezone}\n");
+	println!("guest keymap: {keymap}, X11 keyboard layout: {x11_layout}, locale: {locale}, timezone: {timezone}\n");
 	if !confirm("Create the data folder with this configuration?")? {
 		bail!("aborted");
 	}
 	Ok(Answers {
 		config,
 		keymap,
+		x11_layout,
 		locale,
 		timezone,
 	})
@@ -153,6 +160,15 @@ fn host_setting(file: &str, key: &str) -> Option<String> {
 		.ok()?
 		.lines()
 		.find_map(|l| Some(l.strip_prefix(key)?.strip_prefix('=')?.trim_matches('"').to_owned()))
+}
+
+/// The host's X11 keyboard layout, as `localectl status` reports it.
+fn host_x11_layout() -> Option<String> {
+	let status = std::process::Command::new("localectl").arg("status").output().ok()?;
+	let status = String::from_utf8(status.stdout).ok()?;
+	let layout = status.lines().find_map(|l| l.trim().strip_prefix("X11 Layout:"))?.trim();
+	// unset: `(unset)`, or `n/a` in older versions
+	(!layout.is_empty() && !layout.starts_with('(') && layout != "n/a").then(|| layout.to_owned())
 }
 
 /// The host's timezone (like `Europe/Berlin`), from the `/etc/localtime` symlink.

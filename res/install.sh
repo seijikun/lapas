@@ -11,6 +11,7 @@
 #   LAPAS_GUEST_FS_UUID        filesystem UUID of the guest disk
 #   LAPAS_GUEST_ROOT_PASSWORD  password of root and of the base user `lapas`
 #   LAPAS_GUEST_KEYMAP         console keymap, e.g. "de-latin1-nodeadkeys"
+#   LAPAS_GUEST_X11_LAYOUT     X11 keyboard layout (desktop, login screen), e.g. "de"
 #   LAPAS_GUEST_LOCALE         e.g. "de_DE.UTF-8"
 #   LAPAS_GUEST_TIMEZONE       e.g. "Europe/Berlin"
 set -euo pipefail
@@ -19,6 +20,7 @@ IMAGE=$1
 ROOT="$PWD/mnt"
 : "${LAPAS_GUEST_ROOTFS:?}" "${LAPAS_GUEST_FS_UUID:?}" "${LAPAS_GUEST_ROOT_PASSWORD:?}"
 : "${LAPAS_GUEST_KEYMAP:?}" "${LAPAS_GUEST_LOCALE:?}" "${LAPAS_GUEST_TIMEZONE:?}"
+: "${LAPAS_GUEST_X11_LAYOUT:?}"
 
 section() { echo -e "\n\e[1;34m==> $*\e[0m"; }
 in_guest() { chroot "$ROOT" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 "$@"; }
@@ -52,6 +54,18 @@ section "Locale, keymap, timezone"
 rm -f "$ROOT/etc/locale.conf" "$ROOT/etc/vconsole.conf" "$ROOT/etc/localtime" "$ROOT/etc/hostname"
 systemd-firstboot --root="$ROOT" --force --locale="$LAPAS_GUEST_LOCALE" --keymap="$LAPAS_GUEST_KEYMAP" \
 	--timezone="$LAPAS_GUEST_TIMEZONE" --hostname=lapas-guest --root-password="$LAPAS_GUEST_ROOT_PASSWORD"
+# X11 keyboard layout: localectl can't be used here, so write what `localectl set-x11-keymap` would
+mkdir -p "$ROOT/etc/X11/xorg.conf.d"
+{
+	echo "# Written by systemd-localed(8), read by systemd-localed and Xorg. It's"
+	echo "# probably wise not to edit this file manually. Use localectl(1) to"
+	echo "# update this file."
+	echo 'Section "InputClass"'
+	echo '        Identifier "system-keyboard"'
+	echo '        MatchIsKeyboard "on"'
+	echo "        Option \"XkbLayout\" \"$LAPAS_GUEST_X11_LAYOUT\""
+	echo 'EndSection'
+} >"$ROOT/etc/X11/xorg.conf.d/00-keyboard.conf"
 
 section "Installing base system"
 in_guest zypper --non-interactive addlock -t package wicked-service firewalld yast2
