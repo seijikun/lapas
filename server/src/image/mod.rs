@@ -4,8 +4,8 @@
 //! `guestdisk.img`, a reflink copy of it cleaned by the base home's `.keep` rules, which players boot.
 //! The pending image (`pending/source.img`) is created from the latest revision's source image, so
 //! files in the base home that are only meant for admins survive every commit. Its `metadata.json`
-//! belongs to it (the parent revision); a `guestdisk.img` in `pending/` is residue of a failed
-//! commit and gets overwritten by the next one.
+//! belongs to it (the parent revision); a `guestdisk.img` in `pending/` is residue of a crashed
+//! commit (a failed one deletes it) and gets overwritten by the next one.
 
 mod finalize;
 
@@ -125,6 +125,12 @@ impl ImageStore {
 			parent: Some(latest),
 			..Default::default()
 		})?;
+		// leftovers without a source.img (e.g. a pending image deleted by hand) hold no admin work, but
+		// would make the rename fail
+		match fs::remove_dir_all(self.dir.pending()) {
+			Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e).context("removing leftovers in pending/"),
+			_ => {},
+		}
 		fs::rename(&staging, self.dir.pending())?;
 		tracing::info!(parent = latest, "created pending image");
 		Ok(self.pending_image())
@@ -171,19 +177,34 @@ impl ImageStore {
 		finalize::prepare(&self.dir, &self.pending_image())
 			.await
 			.context("preparing the pending image")?;
-		// a guestdisk.img left by a failed commit is overwritten: reflink into a fresh file only
+		// a guestdisk.img left by a crashed commit is overwritten: reflink into a fresh file only
 		let image = pending.join(GUESTDISK_IMG);
 		let _ = fs::remove_file(&image);
-		fsutil::reflink(&self.pending_image(), &image).context("reflink copy of the pending image")?;
-		finalize::sanitize(&self.dir, &image)
-			.await
-			.context("applying the .keep rules")?;
-		let rev = self.allocate_revision()?;
-		meta.revision = rev;
-		meta.lapas_version = env!("CARGO_PKG_VERSION").into();
-		meta.committed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-		write_meta(&meta_path, &meta)?;
-		fs::rename(&pending, self.dir.revision(rev))?;
+		let pending_meta = meta.clone();
+		let published = async {
+			fsutil::reflink(&self.pending_image(), &image).context("reflink copy of the pending image")?;
+			finalize::sanitize(&self.dir, &image)
+				.await
+				.context("applying the .keep rules")?;
+			let rev = self.allocate_revision()?;
+			meta.revision = rev;
+			meta.lapas_version = env!("CARGO_PKG_VERSION").into();
+			meta.committed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+			write_meta(&meta_path, &meta)?;
+			// the rename publishes the revision: its images must be on disk by then
+			for img in [&self.pending_image(), &image] {
+				fs::File::open(img)?.sync_all().with_context(|| format!("syncing {}", img.display()))?;
+			}
+			fs::rename(&pending, self.dir.revision(rev))?;
+			anyhow::Ok(rev)
+		};
+		// cleanup if any step failed: the image stays pending
+		let rev = published.await.inspect_err(|_| {
+			// the players' copy would otherwise keep the blocks the admin changes afterwards
+			let _ = fs::remove_file(&image);
+			// still pending: it must not look committed
+			let _ = write_meta(&meta_path, &pending_meta);
+		})?;
 		fs::File::open(self.dir.images())?.sync_all()?;
 		tracing::info!(revision = rev, "published new guestdisk revision");
 		Ok(rev)
