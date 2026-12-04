@@ -10,7 +10,7 @@ use crate::api::{
 
 // ###############################################################
 
-/// List, commit or delete guest image revisions through the API.
+/// List, commit, discard or delete guest image revisions through the API.
 pub async fn run(cmd: ImageCommand) -> Result<()> {
 	let mut api = api::connect_local().await?;
 	match cmd {
@@ -28,7 +28,7 @@ pub async fn run(cmd: ImageCommand) -> Result<()> {
 			}
 			match (list.pending, list.admin_session) {
 				(_, true) => println!("pending (admin session running)"),
-				(true, false) => println!("pending (lapas image commit publishes it)"),
+				(true, false) => println!("pending (lapas image commit publishes it, lapas image discard discards it)"),
 				_ => {},
 			}
 		},
@@ -36,6 +36,10 @@ pub async fn run(cmd: ImageCommand) -> Result<()> {
 			tracing::info!("finalizing the pending image, this takes a while ...");
 			let rev = api.commit_image(Empty {}).await.map_err(api::error)?.into_inner();
 			tracing::info!(revision = rev.revision, "published the image");
+		},
+		ImageCommand::Discard => {
+			api.discard_image(Empty {}).await.map_err(api::error)?;
+			tracing::info!("discarded the pending image");
 		},
 		ImageCommand::Delete { revision } => {
 			api.delete_image(Revision { revision }).await.map_err(api::error)?;

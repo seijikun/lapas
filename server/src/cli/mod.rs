@@ -70,6 +70,9 @@ pub enum ImageCommand {
 	Commit,
 	/// Delete a published revision (refused while it is in use)
 	Delete { revision: u64 },
+	/// Discard the pending image with all its unpublished changes (shut a still running admin guest down
+	/// first: it would continue on a fresh copy of the latest revision)
+	Discard,
 	/// Open a shell inside the pending image, then finalize and publish it on exit
 	Shell {
 		/// Keep the image pending instead of publishing it on exit

@@ -22,6 +22,8 @@ service Lapas {
   rpc CommitImage(Empty) returns (Revision);
   // Delete a published revision (refused while clients use it).
   rpc DeleteImage(Revision) returns (Empty);
+  // Discard the pending image with its unpublished changes (refused during an admin session).
+  rpc DiscardImage(Empty) returns (Empty);
   // Interactive shell inside the pending image, as an admin session. The first message must be `start`.
   // Unless `no_commit` is set, the image is finalized and published when the shell exits.
   rpc ImageShell(stream ShellInput) returns (stream ShellOutput);

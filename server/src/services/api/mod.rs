@@ -225,6 +225,13 @@ impl lapas_server::Lapas for Api {
 		Ok(Response::new(Revision { revision }))
 	}
 
+	async fn discard_image(&self, request: Request<Empty>) -> Result<Response<Empty>, Status> {
+		self.authorize(&request)?;
+		let _lock = self.shared.sessions.lock_admin().map_err(failed)?;
+		self.shared.store.discard_pending().map_err(failed)?;
+		Ok(Response::new(Empty {}))
+	}
+
 	async fn delete_image(&self, request: Request<Revision>) -> Result<Response<Empty>, Status> {
 		self.authorize(&request)?;
 		self.shared

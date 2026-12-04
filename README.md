@@ -60,8 +60,9 @@ admins (e.g. scripts that generate the files players get): the cleanup never tou
 revision (`lapas image delete`) thus also rolls back the admins' state.
 
 If an admin session is interrupted, the pending image is kept and the next admin session resumes it. It can also be
-published by hand with `lapas image commit`. After a `lapas` update, the server publishes a refreshed copy of the latest
-revision on its own, so the guests get the new guest files and agent.
+published by hand with `lapas image commit`, or discarded with `lapas image discard` (shut a still running admin guest
+down first). After a `lapas` update, the server publishes a refreshed copy of the latest revision on its own, so the
+guests get the new guest files and agent.
 
 **User-Mode** is meant for "production" use. This is the boot option that players log in with. In this mode, no
 permanent changes can be made to the system. The guest mounts its root disk read/write as usual, but the NBD server routes
@@ -342,6 +343,7 @@ The resulting binary `target/release/lapas` contains everything: the services, t
 Apart from `serve` and `setup`, all commands talk to the running server:
 ```
 lapas user add|delete|passwd|list        Manage player accounts
-lapas image list|commit|delete|shell     Manage guestdisk revisions (shell: edit the image directly on the server)
+lapas image list|commit|discard|delete|shell
+                                         Manage guestdisk revisions (shell: edit the image directly on the server)
 lapas forwarding [on|off]                Show or switch internet access for the internal network
 ```

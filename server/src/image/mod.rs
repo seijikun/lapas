@@ -109,6 +109,18 @@ impl ImageStore {
 		Ok(image)
 	}
 
+	/// Delete the pending image with its unpublished changes. Must not run during an admin session.
+	pub fn discard_pending(&self) -> Result<()> {
+		ensure!(self.has_pending(), "there is no pending image");
+		// moved away first: an existing `pending` folder always holds a complete image
+		let trash = self.dir.tmp().join("discarded-pending");
+		let _ = fs::remove_dir_all(&trash);
+		fs::rename(self.dir.pending(), &trash)?;
+		fs::remove_dir_all(&trash)?;
+		tracing::info!("discarded the pending image");
+		Ok(())
+	}
+
 	/// Return the pending image, creating it as reflink copy of the latest revision's source image if
 	/// there is none.
 	pub fn ensure_pending(&self) -> Result<PathBuf> {
@@ -151,7 +163,8 @@ impl ImageStore {
 				revision = latest,
 				%finalized_by,
 				"the latest revision was finalized by an older lapas version, but a pending image exists: \
-				 committing it (lapas image commit) finalizes it with this version"
+				 committing it (lapas image commit) finalizes it with this version, discarding it (lapas image discard) \
+				 lets the next start finalize the latest revision"
 			);
 			return Ok(None);
 		}
