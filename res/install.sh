@@ -44,11 +44,6 @@ section "Boot configuration"
 # as a build chroot: they skip the initrd build and then refuse to create the /boot/vmlinuz and
 # /boot/initrd symlinks. The root filesystem is mounted by the initramfs (netroot), so it stays empty.
 echo "# The root filesystem is mounted by the initramfs via NBD (netroot=nbd:...)." >"$ROOT/etc/fstab"
-# lapas' dracut config is extracted again on every finalization; it must already be in place when the
-# kernel package builds the first initrd
-mkdir -p "$ROOT/etc/dracut.conf.d"
-printf 'hostonly="no"\ncompress="zstd"\nadd_dracutmodules+=" network nbd shutdown "\nfilesystems+=" ext4 "\n' \
-	>"$ROOT/etc/dracut.conf.d/99-lapas.conf"
 
 section "Locale, keymap, timezone"
 rm -f "$ROOT/etc/locale.conf" "$ROOT/etc/vconsole.conf" "$ROOT/etc/localtime" "$ROOT/etc/hostname"
