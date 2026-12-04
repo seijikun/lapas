@@ -99,6 +99,19 @@ impl ImageStore {
 		read_meta(&self.dir.revision(rev).join(REVISION_META))
 	}
 
+	/// Revision the pending image was copied from; `None` without pending image. Unknown (unreadable
+	/// metadata) means the latest revision: a new revision is only ever published from the pending
+	/// image, so it was copied from the latest one.
+	pub fn pending_parent(&self) -> Result<Option<Revision>> {
+		if !self.has_pending() {
+			return Ok(None);
+		}
+		match read_meta(&self.dir.pending().join(REVISION_META)).map(|meta| meta.parent) {
+			Ok(Some(parent)) => Ok(Some(parent)),
+			_ => self.latest(),
+		}
+	}
+
 	/// Create an empty, sparse pending image (initial setup).
 	pub fn create_empty_pending(&self, size: u64) -> Result<PathBuf> {
 		ensure!(!self.has_pending(), "a pending image already exists");

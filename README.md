@@ -61,8 +61,9 @@ revision (`lapas image delete`) thus also rolls back the admins' state.
 
 If an admin session is interrupted, the pending image is kept and the next admin session resumes it. It can also be
 published by hand with `lapas image commit`, or discarded with `lapas image discard` (shut a still running admin guest
-down first). After a `lapas` update, the server publishes a refreshed copy of the latest revision on its own, so the
-guests get the new guest files and agent.
+down first). While a pending image exists, the revision it was copied from (the latest one) can't be deleted:
+committing the pending image would publish that revision's state again. After a `lapas` update, the server publishes a
+refreshed copy of the latest revision on its own, so the guests get the new guest files and agent.
 
 **User-Mode** is meant for "production" use. This is the boot option that players log in with. In this mode, no
 permanent changes can be made to the system. The guest mounts its root disk read/write as usual, but the NBD server routes

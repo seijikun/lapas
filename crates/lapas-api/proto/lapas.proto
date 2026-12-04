@@ -20,7 +20,7 @@ service Lapas {
   rpc ListImages(Empty) returns (ImageList);
   // Finalize and publish the pending image (refused during an admin session).
   rpc CommitImage(Empty) returns (Revision);
-  // Delete a published revision (refused while clients use it).
+  // Delete a published revision (refused while clients use it, and for the latest one while a pending image exists).
   rpc DeleteImage(Revision) returns (Empty);
   // Discard the pending image with its unpublished changes (refused during an admin session).
   rpc DiscardImage(Empty) returns (Empty);

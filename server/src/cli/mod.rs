@@ -68,7 +68,8 @@ pub enum ImageCommand {
 	List,
 	/// Finalize and publish a pending image left behind by a dropped admin session
 	Commit,
-	/// Delete a published revision (refused while it is in use)
+	/// Delete a published revision (refused while it is in use, and for the latest one while a pending
+	/// image exists)
 	Delete { revision: u64 },
 	/// Discard the pending image with all its unpublished changes (shut a still running admin guest down
 	/// first: it would continue on a fresh copy of the latest revision)

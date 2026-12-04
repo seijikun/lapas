@@ -78,7 +78,8 @@ impl NbdSessions {
 			.collect()
 	}
 
-	/// Delete a revision and its overlays. Refused while clients use it, and for the only revision.
+	/// Delete a revision and its overlays. Refused while clients use it, for the only revision, and for
+	/// the one the pending image was copied from (committing it would publish the deleted state again).
 	pub fn delete_revision(&self, rev: Revision) -> Result<()> {
 		let path = {
 			// no client can start booting the revision while it is moved away
@@ -88,6 +89,9 @@ impl NbdSessions {
 			ensure!(store.revisions()?.len() > 1, "revision {rev} is the only one");
 			if sessions.keys().any(|k| k.export == Export::User(rev)) {
 				bail!("revision {rev} is booted by clients");
+			}
+			if store.pending_parent()? == Some(rev) {
+				bail!("a pending image was copied from revision {rev}: commit or discard it (lapas image commit / discard) first");
 			}
 			let trash = self.0.dir.tmp().join(format!("deleted-revision-{rev}"));
 			std::fs::rename(self.0.dir.revision(rev), &trash)?;
