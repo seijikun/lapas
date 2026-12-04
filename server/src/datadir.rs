@@ -9,8 +9,12 @@ use crate::config::CONFIG_FILE;
 // ###############################################################
 // # CONSTANTS
 
+/// The image players boot (a revision's `.keep`-cleaned copy of its source image).
 pub const GUESTDISK_IMG: &str = "guestdisk.img";
-pub const GUESTDISK_META: &str = "guestdisk.json";
+/// The development image a revision was made from, and the pending image: admin sessions work on it.
+pub const SOURCE_IMG: &str = "source.img";
+/// Metadata of a revision, or of the pending image (see `image::RevisionMeta`).
+pub const REVISION_META: &str = "metadata.json";
 pub const HOME_IMG: &str = "home.img";
 pub const USER_META: &str = "user.json";
 

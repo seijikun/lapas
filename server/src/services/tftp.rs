@@ -2,7 +2,8 @@
 //!
 //! - `*/grub.cfg`: generated on every request.
 //! - `rev/<revision>/<path>`: `<path>` inside that revision's image (kernel and initrd).
-//! - `admin/<path>`: `<path>` inside the pending image if there is one, the latest revision otherwise.
+//! - `admin/<path>`: `<path>` inside the pending image if there is one, the latest revision's source
+//!   image otherwise.
 //! - everything else: `/boot` of the latest revision (shim, grub and its modules in `grub2/`).
 
 use std::{
@@ -158,7 +159,7 @@ impl Handler {
 			RequestPath::GrubCfg => return Ok(self.grub_cfg()?.into_bytes().into()),
 			RequestPath::Revision(rev, file) => (self.store.image(rev), format!("/{file}")),
 			RequestPath::Admin(file) if self.store.has_pending() => (self.store.pending_image(), format!("/{file}")),
-			RequestPath::Admin(file) => (self.store.image(self.latest()?), format!("/{file}")),
+			RequestPath::Admin(file) => (self.store.source(self.latest()?), format!("/{file}")),
 			RequestPath::Netboot(file) => (self.store.image(self.latest()?), format!("{NETBOOT_DIR}/{file}")),
 		};
 		if !image.is_file() {

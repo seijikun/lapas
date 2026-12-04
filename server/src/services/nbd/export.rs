@@ -61,7 +61,7 @@ impl NbdExportRegistry for NbdSessions {
 			Export::User(rev) => store.image(*rev),
 			// a session works on the pending image, which is created from the latest revision on demand
 			Export::Admin if store.has_pending() => store.pending_image(),
-			Export::Admin => store.image(store.latest().map_err(platform)?.ok_or(LookupError::Unknown)?),
+			Export::Admin => store.source(store.latest().map_err(platform)?.ok_or(LookupError::Unknown)?),
 			Export::Home(user) => self.0.dir.user(user).join(HOME_IMG),
 		};
 		// the size of the image is the size of every device that is opened on it (see `open`)

@@ -1,7 +1,8 @@
 //! NBD exports:
 //! - `user/<revision>/guestdisk.img`: read-only revision with a write overlay per client (by MAC).
-//! - `admin/guestdisk.img`: the writable pending image; one admin client at a time. A clean
-//!   disconnect finalizes and publishes it.
+//! - `admin/guestdisk.img`: the writable pending image (`pending/source.img`; the name is part of
+//!   the guest's boot command line); one admin client at a time. A clean disconnect finalizes and
+//!   publishes it.
 //! - `home/<user>.img`: a player's home disk; one client at a time.
 //!
 //! All connections of one client to the same export share a session (the NBD server opens the

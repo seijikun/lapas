@@ -1,4 +1,11 @@
 //! Guestdisk revisions: immutable published revisions plus at most one writable `pending` image.
+//!
+//! A revision holds two images: `source.img`, the development state admin sessions worked on, and
+//! `guestdisk.img`, a reflink copy of it cleaned by the base home's `.keep` rules, which players boot.
+//! The pending image (`pending/source.img`) is created from the latest revision's source image, so
+//! files in the base home that are only meant for admins survive every commit. Its `metadata.json`
+//! belongs to it (the parent revision); a `guestdisk.img` in `pending/` is residue of a failed
+//! commit and gets overwritten by the next one.
 
 mod finalize;
 
@@ -13,7 +20,7 @@ pub use finalize::{NETBOOT_DIR, spawn_chroot};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use crate::datadir::{DataDir, GUESTDISK_IMG, GUESTDISK_META, Revision};
+use crate::datadir::{DataDir, GUESTDISK_IMG, REVISION_META, Revision, SOURCE_IMG};
 
 // ###############################################################
 // # CONSTANTS
@@ -23,7 +30,7 @@ pub const GUEST_FS_UUID: &str = "16d4a517-bf5d-45f3-8fd3-92f1edcb613e";
 
 // ###############################################################
 
-/// Content of `guestdisk.json`.
+/// Content of a revision's `metadata.json`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RevisionMeta {
 	/// Assigned on commit; 0 while pending.
@@ -67,14 +74,19 @@ impl ImageStore {
 		Ok(self.revisions()?.pop())
 	}
 
-	/// Guestdisk image of the published revision `rev`.
+	/// Image of the published revision `rev` that players boot.
 	pub fn image(&self, rev: Revision) -> PathBuf {
 		self.dir.revision(rev).join(GUESTDISK_IMG)
 	}
 
-	/// Guestdisk image of the pending revision (it may not exist).
+	/// Source image of the published revision `rev`: what admin sessions continue from.
+	pub fn source(&self, rev: Revision) -> PathBuf {
+		self.dir.revision(rev).join(SOURCE_IMG)
+	}
+
+	/// The pending image (it may not exist).
 	pub fn pending_image(&self) -> PathBuf {
-		self.dir.pending().join(GUESTDISK_IMG)
+		self.dir.pending().join(SOURCE_IMG)
 	}
 
 	/// Whether a pending image exists.
@@ -84,7 +96,7 @@ impl ImageStore {
 
 	/// Metadata of the published revision `rev`.
 	pub fn meta(&self, rev: Revision) -> Result<RevisionMeta> {
-		read_meta(&self.dir.revision(rev).join(GUESTDISK_META))
+		read_meta(&self.dir.revision(rev).join(REVISION_META))
 	}
 
 	/// Create an empty, sparse pending image (initial setup).
@@ -93,11 +105,12 @@ impl ImageStore {
 		fs::create_dir_all(self.dir.pending())?;
 		let image = self.pending_image();
 		fs::File::create_new(&image)?.set_len(size)?;
-		write_meta(&self.dir.pending().join(GUESTDISK_META), &RevisionMeta::default())?;
+		write_meta(&self.dir.pending().join(REVISION_META), &RevisionMeta::default())?;
 		Ok(image)
 	}
 
-	/// Return the pending image, creating it as reflink copy of the latest revision if there is none.
+	/// Return the pending image, creating it as reflink copy of the latest revision's source image if
+	/// there is none.
 	pub fn ensure_pending(&self) -> Result<PathBuf> {
 		if self.has_pending() {
 			return Ok(self.pending_image());
@@ -107,8 +120,8 @@ impl ImageStore {
 		let staging = self.dir.images().join(".pending-staging");
 		let _ = fs::remove_dir_all(&staging);
 		fs::create_dir_all(&staging)?;
-		fsutil::reflink(&self.image(latest), &staging.join(GUESTDISK_IMG)).context("reflink copy of the latest revision")?;
-		write_meta(&staging.join(GUESTDISK_META), &RevisionMeta {
+		fsutil::reflink(&self.source(latest), &staging.join(SOURCE_IMG)).context("reflink copy of the latest revision")?;
+		write_meta(&staging.join(REVISION_META), &RevisionMeta {
 			parent: Some(latest),
 			..Default::default()
 		})?;
@@ -144,24 +157,33 @@ impl ImageStore {
 		})
 	}
 
-	/// Finalize the pending image and publish it as new revision.
+	/// Publish the pending image as new revision: prepare it, sanitize a reflink copy of it for the
+	/// players, and rename `pending/` into the revision.
 	pub async fn commit_pending(&self) -> Result<Revision> {
 		ensure!(self.has_pending(), "there is no pending image");
+		let pending = self.dir.pending();
+		let meta_path = pending.join(REVISION_META);
+		// only informational: an unreadable one must not block publishing the admin's work
+		let mut meta = read_meta(&meta_path).unwrap_or_else(|e| {
+			tracing::warn!(error = format!("{e:#}"), "unreadable metadata of the pending image, publishing without parent");
+			RevisionMeta::default()
+		});
 		finalize::prepare(&self.dir, &self.pending_image())
 			.await
 			.context("preparing the pending image")?;
-		finalize::sanitize(&self.dir, &self.pending_image())
+		// a guestdisk.img left by a failed commit is overwritten: reflink into a fresh file only
+		let image = pending.join(GUESTDISK_IMG);
+		let _ = fs::remove_file(&image);
+		fsutil::reflink(&self.pending_image(), &image).context("reflink copy of the pending image")?;
+		finalize::sanitize(&self.dir, &image)
 			.await
 			.context("applying the .keep rules")?;
-
 		let rev = self.allocate_revision()?;
-		let meta_path = self.dir.pending().join(GUESTDISK_META);
-		let mut meta = read_meta(&meta_path).unwrap_or_default();
 		meta.revision = rev;
 		meta.lapas_version = env!("CARGO_PKG_VERSION").into();
 		meta.committed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
 		write_meta(&meta_path, &meta)?;
-		fs::rename(self.dir.pending(), self.dir.revision(rev))?;
+		fs::rename(&pending, self.dir.revision(rev))?;
 		fs::File::open(self.dir.images())?.sync_all()?;
 		tracing::info!(revision = rev, "published new guestdisk revision");
 		Ok(rev)
@@ -178,14 +200,14 @@ impl ImageStore {
 	}
 }
 
-/// Read a `guestdisk.json`.
+/// Read a `metadata.json`.
 fn read_meta(path: &std::path::Path) -> Result<RevisionMeta> {
 	Ok(serde_json::from_slice(
 		&fs::read(path).with_context(|| format!("reading {}", path.display()))?,
 	)?)
 }
 
-/// Write a `guestdisk.json` atomically.
+/// Write a `metadata.json` atomically.
 fn write_meta(path: &std::path::Path, meta: &RevisionMeta) -> Result<()> {
 	write_atomic(path, &serde_json::to_vec_pretty(meta)?)
 }

@@ -37,8 +37,8 @@ graph BT
 ```
 
 #### Guest Image Revisions
-The guest operating system lives in a single sparse, ext4-formatted disk image (`guestdisk.img`). LAPAS keeps multiple
-**revisions** of that image. A published revision is immutable, and guests always boot the newest one. Revisions are
+The guest operating system lives in sparse, ext4-formatted disk images. LAPAS keeps multiple **revisions** of it, each
+with two images (see below). A published revision is immutable, and guests always boot the newest one. Revisions are
 copied with `cp --reflink`-style clones, so the data folder **must** be on a filesystem with reflink support
 (e.g. Btrfs or XFS). A new revision then only costs disk space for what actually changed.
 
@@ -46,13 +46,18 @@ The guest can be booted into two modes, selected in the grub menu:
 
 **Admin-Mode** is used to make permanent changes to the guest operating system, such as updating it or installing games.
 When an admin boots into Admin-Mode (or opens `lapas image shell` on the server), LAPAS creates a writable **pending** copy
-of the latest revision. Only one admin session can be active at a time, and only the base user `lapas` (and system
+of the latest revision's source image. Only one admin session can be active at a time, and only the base user `lapas` (and system
 users like `root`) can log in. When the admin shuts the guest down cleanly, LAPAS **finalizes** the pending image and
 publishes it as a new revision:
 - it extracts the guest files bundled into the `lapas` binary (configuration, the guest agent and its PAM module) into the image,
 - it copies the signed shim/grub of the image into its `/boot`, so that exactly what the TFTP server serves always comes from the image itself,
-- it runs the user data cleanup on the base home (see [Player Home Folders](#player-home-folders)),
-- and finally it atomically renames the pending image into the next revision number.
+- it makes a reflink copy of the image for the players and runs the user data cleanup on the copy's base home (see [Player Home Folders](#player-home-folders)),
+- and finally it atomically renames the pending folder into the next revision number.
+
+A revision thus holds two images: `source.img`, the state the admin left it in, and `guestdisk.img`, the cleaned copy
+that players boot. The next admin session continues from `source.img`, so the base home may hold files only meant for
+admins (e.g. scripts that generate the files players get): the cleanup never touches them. Deleting the latest
+revision (`lapas image delete`) thus also rolls back the admins' state.
 
 If an admin session is interrupted, the pending image is kept and the next admin session resumes it. It can also be
 published by hand with `lapas image commit`. After a `lapas` update, the server publishes a refreshed copy of the latest
@@ -71,15 +76,15 @@ graph BT
     classDef guest fill:#337733,color:#fff;
 
     subgraph published ["Published Revisions"]
-        rev1["images/1/guestdisk.img"]:::image;
-        rev2["images/2/guestdisk.img"]:::image;
+        rev1["images/1/"]:::image;
+        rev2["images/2/source.img<br/>images/2/guestdisk.img"]:::image;
         rev1 -.->|reflink copy| rev2;
     end
 
     subgraph admin ["Admin modification and commit"]
-        pending["images/pending/guestdisk.img"]:::image;
+        pending["images/pending/source.img"]:::image;
         adminGuest(Admin Guest):::guest;
-        rev3["images/3/guestdisk.img"]:::image;
+        rev3["images/3/"]:::image;
         pending <-->|"NBD admin<br/>(read/write)"| adminGuest;
         pending -.->|finalize + commit| rev3;
     end
@@ -93,9 +98,9 @@ graph BT
         ov1 -->|NBD user/2| guest1;
     end
 
-    rev2 -.->|reflink copy on<br/>admin session start| pending;
-    rev2 -->|read| ov0;
-    rev2 -->|read| ov1;
+    rev2 -.->|"reflink copy of source.img<br/>on admin session start"| pending;
+    rev2 -->|read guestdisk.img| ov0;
+    rev2 -->|read guestdisk.img| ov1;
 ```
 
 #### Services Architecture
@@ -121,7 +126,7 @@ graph LR
     dnsServer -.->|forwards upstream<br/>while forwarding is on| hostDns[Host's DNS servers];
 
     nbdServer -->|user/&lt;rev&gt;| userDisk[Guestdisk revision<br/>+ per-client COW overlay];
-    nbdServer -->|admin| pendingDisk[Pending guestdisk];
+    nbdServer -->|admin| pendingDisk[Pending image<br/>source.img];
     nbdServer -->|home/&lt;user&gt;.img| homeDisk[Player home disks];
 
     api -->|unix socket| cli(lapas CLI);
@@ -180,7 +185,8 @@ is assembled as an overlayfs:
 - **upper layer:** the player's own home disk, attached via the NBD export `home/<username>.img`. Everything the player changes ends up there.
 
 A `.keep` rules file in the base home decides which files survive in which layer. Base-layer rules are applied once at
-finalization, and user-layer rules each time a player's home disk is first mounted after a boot.
+finalization, only to the players' copy of the image (`guestdisk.img`); the admins' `source.img` keeps everything.
+User-layer rules are applied each time a player's home disk is first mounted after a boot.
 
 The homes are owned by the `lapas-guest-agent` daemon, which works much like systemd-homed. The PAM session module
 `pam_lapas.so` asks the daemon to mount the home on login and holds a reference on it while the session is open. When the
@@ -249,7 +255,7 @@ Everything LAPAS manages lives in a single data folder, which `lapas serve` runs
 ├── lapas.toml              - Server configuration
 ├── state/                  - Persistent runtime state (DHCP leases, forwarding state, COW overlays)
 ├── images/
-│   ├── <revision>/         - Published, immutable guest OS revisions (guestdisk.img + metadata)
+│   ├── <revision>/         - Published, immutable guest OS revisions (source.img, guestdisk.img, metadata.json)
 │   └── pending/            - Writable copy used by the current / last admin session
 ├── users/
 │   └── <username>/         - home.img + user.json (uid, display name, password hash)
