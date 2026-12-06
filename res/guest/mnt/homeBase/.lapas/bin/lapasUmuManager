@@ -249,13 +249,8 @@ class UmuRepo:
 		};
 		HOOK_SYSTEM.run(hookName, hookArgs, direction);
 	
-	def startBottleShortcut(self, bottle, shortcut):
-		ensureUmuLauncher();
+	def getUmuEnv(self, bottle):
 		bottleSettings = bottle.getSettings();
-		shortcutSettings = shortcut.getSettings();
-		
-		progressWindow = umgr.zenity.progress(f'Starting: {shortcutSettings["name"]}...', cancelButton = False, title = 'Starting');
-		
 		umuEnv = {
 			"WINEPREFIX": bottle.prefixPath,
 			"GAMEID": "0",
@@ -268,6 +263,53 @@ class UmuRepo:
 		};
 		# override launcher environment vars from bottle config
 		umuEnv |= bottle.getSettings().get('launcher_env', {});
+		return umuEnv;
+
+	def updateBottlePrefix(self, bottle):
+		"""
+		Create or update the bottle's prefix for its configured Proton, without any window.
+		umu-run's "createprefix" runs Proton with an empty executable. Every Proton verb but
+		runinprefix sets the prefix up first (and upgrades it when the Proton version changed),
+		and the getcompatpath verb then only runs winepath: no steam.exe, no game, no window.
+		The output of umu and Proton is only shown when the update fails.
+		"""
+		ensureUmuLauncher();
+		umuEnv = self.getUmuEnv(bottle) | { "PROTON_VERB": "getcompatpath" };
+		process = subprocess.run(
+			[UMU_RUN, "createprefix"],
+			cwd = bottle.prefixPath,
+			env = {**os.environ, **umuEnv},
+			stdin = subprocess.DEVNULL,
+			stdout = subprocess.PIPE,
+			stderr = subprocess.STDOUT
+		);
+		# umu-run exits with 0 even when it fails (e.g. an invalid PROTONPATH), so also check
+		# that the prefix is now set up for the configured Proton.
+		success = process.returncode == 0 and self.__prefixUsesProton(bottle, umuEnv['PROTONPATH']);
+		if not success:
+			sys.stderr.buffer.write(process.stdout);
+			sys.stderr.flush();
+		return success;
+
+	def __prefixUsesProton(self, bottle, protonPath):
+		"""
+		Whether Proton set the bottle's prefix up from the given Proton: its config_info names
+		that Proton's fonts folder (<proton>/files/share/fonts/) in the second line.
+		"""
+		try:
+			with open(os.path.join(bottle.prefixPath, 'config_info')) as f:
+				lines = f.read().splitlines();
+		except FileNotFoundError:
+			return False;
+		return len(lines) > 1 and os.path.realpath(lines[1]).startswith(os.path.realpath(protonPath) + '/');
+
+	def startBottleShortcut(self, bottle, shortcut):
+		ensureUmuLauncher();
+		shortcutSettings = shortcut.getSettings();
+
+		progressWindow = umgr.zenity.progress(f'Starting: {shortcutSettings["name"]}...', cancelButton = False, title = 'Starting');
+
+		umuEnv = self.getUmuEnv(bottle);
 
 		binary = self.__getBinaryPath(bottle, shortcutSettings);
 		workingDirectoryPath = os.path.join(bottle.prefixPath, shortcutSettings['workingDirectory']);
@@ -365,6 +407,18 @@ def cmdCreateBottle(newBottleName):
 	shortcut = UmuRepoBottleBuiltinShortcut("wineboot", ['-u']);
 	UMU_REPO.startBottleShortcut(bottle, shortcut);
 
+def cmdUpdatePrefixes(bottleNames):
+	bottles = [UMU_REPO.getBottle(name) for name in bottleNames] if bottleNames else UMU_REPO.getBottles();
+	failed = [];
+	for bottle in bottles:
+		proton = bottle.getSettings()['proton'];
+		print(f"Updating prefix: \033[1;97m{bottle.name}\033[0m (Proton: {proton})", flush = True);
+		if not UMU_REPO.updateBottlePrefix(bottle):
+			failed.append(bottle.name);
+	if failed:
+		print(f'Failed to update: {", ".join(failed)}', file = sys.stderr);
+		sys.exit(1);
+
 def cmdStartShortcut(bottleName, shortcutName):
 	bottle = UMU_REPO.getBottle(bottleName);
 	shortcut = bottle.getShortcut(shortcutName);
@@ -430,6 +484,9 @@ updateUmuParser.add_argument("umuUrl", nargs = '?', default = "latest", help="UR
 # Create command
 create_parser = subparsers.add_parser("create", help = "Create basic folder structure for bottle");
 create_parser.add_argument("bottle", help="Bottle to create");
+# updatePrefixes command
+updatePrefixesParser = subparsers.add_parser("updatePrefixes", help = "Update the prefixes of the given (default: all) bottles to their configured Proton");
+updatePrefixesParser.add_argument("bottles", nargs = '*', help="Bottles to update (default: all)");
 # Start command
 start_parser = subparsers.add_parser("start", help = "Start the shortcut with the given name (as defined in the bottle root folder)");
 start_parser.add_argument("bottle", help="Bottle to use");
@@ -465,6 +522,8 @@ elif args.command == 'updateUmu':
 	cmdUpdateUmu(args.umuUrl);
 elif args.command == "create":
 	cmdCreateBottle(args.bottle);
+elif args.command == "updatePrefixes":
+	cmdUpdatePrefixes(args.bottles);
 elif args.command == "start":
 	cmdStartShortcut(args.bottle, args.shortcut_name);
 elif args.command == "winecfg":
