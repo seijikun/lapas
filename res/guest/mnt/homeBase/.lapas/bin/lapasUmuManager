@@ -20,6 +20,7 @@ import importlib.machinery;
 import urllib.request;
 import tarfile;
 import json;
+import platform;
 
 from enum import Enum
 from pathlib import Path
@@ -28,6 +29,12 @@ from pathlib import Path
 
 HOME_FOLDER = os.environ['HOME'];
 USERNAME = os.environ['USER'];
+# umu-launcher is not expected on the system: its zipapp release is downloaded into umu's own
+# data folder (where umu-run also keeps the Steam Linux Runtime it downloads).
+XDG_DATA_HOME = os.environ.get('XDG_DATA_HOME') or os.path.join(HOME_FOLDER, '.local/share');
+UMU_FOLDER = os.path.join(XDG_DATA_HOME, 'umu');
+UMU_RUN = os.path.join(UMU_FOLDER, 'umu-run');
+UMU_LATEST_RELEASE = "https://api.github.com/repos/Open-Wine-Components/umu-launcher/releases/latest";
 
 DEFAULT_BOTTLE_SETTINGS = string.Template("""[bottle]
 proton = "${PROTON}"
@@ -243,6 +250,7 @@ class UmuRepo:
 		HOOK_SYSTEM.run(hookName, hookArgs, direction);
 	
 	def startBottleShortcut(self, bottle, shortcut):
+		ensureUmuLauncher();
 		bottleSettings = bottle.getSettings();
 		shortcutSettings = shortcut.getSettings();
 		
@@ -264,7 +272,7 @@ class UmuRepo:
 		binary = self.__getBinaryPath(bottle, shortcutSettings);
 		workingDirectoryPath = os.path.join(bottle.prefixPath, shortcutSettings['workingDirectory']);
 		process = subprocess.Popen(
-			["umu-run", binary] + shortcutSettings['args'],
+			[UMU_RUN, binary] + shortcutSettings['args'],
 			cwd = workingDirectoryPath,
 			env = {**os.environ, **umuEnv},
 			stderr = subprocess.PIPE, text = True
@@ -310,17 +318,44 @@ def cmdList():
 	print("### PROTON RUNTIMES");
 	for proton in UMU_REPO.getProtons():
 		print(f'  - {proton}');
+	print("### UMU LAUNCHER");
+	print(f'  - {UMU_RUN}' if os.path.isfile(UMU_RUN) else '  - not installed (downloaded on first start)');
 
 def cmdAddProton(protonUrl):
 	if protonUrl == 'latest':
 		with urllib.request.urlopen("https://api.github.com/repos/Open-Wine-Components/umu-proton/releases/latest") as response:
 			protonReleases = json.loads(response.read().decode('utf-8'));
-			asset = next(filter(lambda r: r['name'].endswith('.tar.gz'), protonReleases['assets']));
+			# Newer releases have one archive per architecture (…-x86_64.tar.gz, …-aarch64.tar.gz),
+			# older ones a single …tar.gz: prefer the one for this machine.
+			archives = [a for a in protonReleases['assets'] if a['name'].endswith('.tar.gz')];
+			asset = next((a for a in archives if a['name'].endswith(f'-{platform.machine()}.tar.gz')), archives[0]);
 			protonUrl = asset['browser_download_url'];
 	print(f'Adding new Proton runtime from url: {protonUrl}');
 	protonRtStream = urllib.request.urlopen(protonUrl);
 	protonRt = tarfile.open(fileobj=protonRtStream, mode="r|*");
 	protonRt.extractall(path=UMU_REPO.protonsPath, filter='fully_trusted')
+
+def installUmuLauncher(umuUrl):
+	"""
+	Download umu-launcher's zipapp release (a .tar with umu/umu-run) and unpack it into the umu
+	folder in XDG_DATA_HOME. Files umu-run keeps there (the runtime) are left alone.
+	"""
+	if umuUrl == 'latest':
+		with urllib.request.urlopen(UMU_LATEST_RELEASE) as response:
+			umuRelease = json.loads(response.read().decode('utf-8'));
+			asset = next(filter(lambda a: a['name'].endswith('-zipapp.tar'), umuRelease['assets']));
+			umuUrl = asset['browser_download_url'];
+	print(f'Installing umu-launcher from url: {umuUrl}');
+	with urllib.request.urlopen(umuUrl) as umuStream:
+		with tarfile.open(fileobj=umuStream, mode="r|*") as umuTar:
+			umuTar.extractall(path=XDG_DATA_HOME, filter='data');
+
+def ensureUmuLauncher():
+	if not os.access(UMU_RUN, os.X_OK):
+		installUmuLauncher('latest');
+
+def cmdUpdateUmu(umuUrl):
+	installUmuLauncher(umuUrl);
 
 def cmdCreateBottle(newBottleName):
 	UMU_REPO.assertHasProtons();
@@ -389,6 +424,9 @@ subparsers.add_parser("list", aliases = ['ls'], help = "Show list of bottles and
 # addProton command
 addProtonParser = subparsers.add_parser("addProton", help = "Add the proton runtime from the given download URL (see: https://github.com/Open-Wine-Components/umu-proton)");
 addProtonParser.add_argument("protonUrl", nargs = '?', default = "latest", help="URL of the proton runtime to add");
+# updateUmu command
+updateUmuParser = subparsers.add_parser("updateUmu", help = "Download umu-launcher (zipapp release) into the umu data folder (see: https://github.com/Open-Wine-Components/umu-launcher). Done automatically on the first start");
+updateUmuParser.add_argument("umuUrl", nargs = '?', default = "latest", help="URL of the umu-launcher zipapp .tar to install");
 # Create command
 create_parser = subparsers.add_parser("create", help = "Create basic folder structure for bottle");
 create_parser.add_argument("bottle", help="Bottle to create");
@@ -423,6 +461,8 @@ if args.command in ("list", "ls"):
 	cmdList();
 elif args.command == 'addProton':
 	cmdAddProton(args.protonUrl);
+elif args.command == 'updateUmu':
+	cmdUpdateUmu(args.umuUrl);
 elif args.command == "create":
 	cmdCreateBottle(args.bottle);
 elif args.command == "start":
