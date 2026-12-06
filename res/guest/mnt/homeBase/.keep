@@ -1,8 +1,9 @@
 # The home folder of a user consists of two layers. The base layer and the user layer.
 # The base layer is below the user layer and contains data that all users share.
-# Generally, users can make changes to files in the base layer.
-# Those changes are specific to the user as they are layered on top of base to "overshadow" it.
-# 
+# For users, the base layer is read-only. When a file that exists in the base layer is
+# changed by the user, it's copied-up into the user layer, where it overshadows the original.
+# (This is done using overlayfs)
+#
 # ##############      #############
 # # User Layer # -->  # User Mask # --|   ######################
 # ##############      #############   --> # Cleaned User Layer #
@@ -10,12 +11,19 @@
 # ##############      #############   --> # Cleaned Base Layer #
 # # Base Layer # -->  # Base Mask # --|   ######################
 # ##############      #############
-# 
+#
 # Before the two layers are put together, a cleanup process runs across both of them.
-# This file contains an ordered list of rules for files and folders, to decide
-# whether they should be kept or deleted during cleanup in the corresponding layers (base / user)
-# Essentially, the purpose of this file is thus to describe the two masks as shown in the diagram.
+# This file (and the files it includes) contains an ordered list of rules for files and folders,
+# to decide whether they should be kept or deleted during cleanup in the corresponding layers
+# (base / user)
+# Essentially, its purpose is thus to describe the two masks as shown in the diagram.
 # You can compare it to a .gitignore file
+#
+# This file is part of LAPAS and replaced on every finalization (it is owned by root).
+# Add your own rules as files in .keep.d instead: they are included at the end of this file, in
+# the order of their names (e.g. 10-games, 20-tweaks).
+# The rules files (this one and all included ones) are always kept in the base layer and deleted
+# from the user layer.
 #
 # Each rule consist of a match-pattern and the two corresponding actions for the two layers:
 # - base defines what to do with matching files from the base layer
@@ -24,7 +32,14 @@
 # >> base:{keep,delete} user:{keep,delete} {pattern} <<
 # They MUST NOT contain comments on the same line!
 #
-# Each rule has the power to "overrule" all of its predecessors if it matches the same file again
+# >> include "{file pattern}" <<
+# loads the rules of all matching files (in the order of their paths) at its position, as if they
+# were written there. The pattern is relative to the folder of the including file, in shell glob
+# syntax: * matches any part of a name, but not a leading . (no hidden files), ** any number of
+# folders. Patterns matching nothing are fine.
+# Included files must lie next to this file or below it: no .. and no absolute paths.
+#
+# Each rule has the power to "overrule" all of its predecessors if it matches the same file again.
 # It is thus possible to first state a more general rule, then create exceptions for it
 
 
@@ -92,3 +107,8 @@ base:delete user:delete .local/share/umu/steamrt*/var/tmp-*
 base:delete user:keep .umuManager/bottles/*/prefix/user.reg
 base:delete user:keep .umuManager/bottles/*/prefix/userdef.reg
 base:delete user:keep .umuManager/bottles/*/prefix/drive_c/users/steamuser
+
+
+# Rules of the admins
+# --------------------------------------------------------
+include ".keep.d/*"

@@ -186,7 +186,8 @@ is assembled as an overlayfs:
 - **lower layer:** the base home, bind-mounted read-only with a kernel **idmapped mount** that maps uid 1000 to the player's uid. All base files thus appear to belong to the player, including the wine prefixes.
 - **upper layer:** the player's own home disk, attached via the NBD export `home/<username>.img`. Everything the player changes ends up there.
 
-A `.keep` rules file in the base home decides which files survive in which layer. Base-layer rules are applied once at
+A `.keep` rules file in the base home decides which files survive in which layer. It is owned by root and shipped
+by LAPAS; admins add their own rules as files in `.keep.d/`, which it includes at its end (`include ".keep.d/*"`). Base-layer rules are applied once at
 finalization, only to the players' copy of the image (`guestdisk.img`); the admins' `source.img` keeps everything.
 User-layer rules are applied each time a player's home disk is first mounted after a boot.
 

@@ -6,4 +6,5 @@ license.workspace = true
 description = "Rule files deciding which files of a two-layer home folder (base + user) survive a cleanup"
 
 [dependencies]
+glob.workspace = true
 thiserror.workspace = true

@@ -5,7 +5,7 @@ mod boot;
 mod daemon;
 mod home;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -25,7 +25,11 @@ enum Command {
 	/// Serve the players as userdb records and manage their homes (systemd service)
 	Daemon,
 	/// Apply .keep rules to a home layer
-	Keep { layer: KeepLayer, rules: PathBuf, folder: PathBuf },
+	Keep {
+		layer: KeepLayer,
+		keep_file: PathBuf,
+		folder: PathBuf,
+	},
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -43,25 +47,22 @@ async fn main() -> Result<()> {
 		.init();
 	match Cli::parse().command {
 		Command::Daemon => daemon::run(boot::Boot::read()?).await,
-		Command::Keep { layer, rules, folder } => {
+		Command::Keep { layer, keep_file, folder } => {
 			let layer = match layer {
 				KeepLayer::Base => Layer::Base,
 				KeepLayer::User => Layer::User,
 			};
-			keep(&rules, &folder, layer)
+			keep(&keep_file, &folder, layer)
 		},
 	}
 }
 
-/// Apply the rules file `rules` to `folder`; a missing rules file keeps everything.
-pub fn keep(rules: &std::path::Path, folder: &std::path::Path, layer: Layer) -> Result<()> {
-	let rules: Rules = match std::fs::read_to_string(rules) {
-		// unmatched files: base layer delete, user layer keep (like the old keepEngine)
-		Ok(content) => {
-			Rules::parse(&content, FileAction::Delete, FileAction::Keep).with_context(|| format!("parsing {}", rules.display()))?
-		},
-		Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-		Err(e) => return Err(e).context(format!("reading {}", rules.display())),
+/// Apply the rules of `keep_file` (a `.keep` file) and of the files it includes to the
+/// home layer `folder`. Without `keep_file`, nothing is deleted.
+pub fn keep(keep_file: &Path, folder: &Path, layer: Layer) -> Result<()> {
+	// unmatched files: base layer delete, user layer keep (like the old keepEngine)
+	let Some(rules) = Rules::load(keep_file, FileAction::Delete, FileAction::Keep)? else {
+		return Ok(());
 	};
 	rules
 		.apply(folder, layer)

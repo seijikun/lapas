@@ -50,7 +50,8 @@
 	<dir name="mnt">
 		<dir name="homeBase" uid="1000" gid="1000">
 			<file name=".bashrc"/>
-			<file name=".keep"/>
+			<!-- the shipped rules: admins add theirs as files in .keep.d -->
+			<file name=".keep" uid="0" gid="0"/>
 			<dir name=".lapas">
 				<dir name="bin">
 					<file name="lapasAudioStreamRecv" mode="0755"/>

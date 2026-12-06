@@ -29,6 +29,7 @@ dhcproto = "0.15.0"
 ext4-view = { version = "1.0.0", features = ["std"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4.3"
+glob = "0.3.4"
 hickory-resolver = "0.26.4"
 hickory-server = "0.26.4"
 humantime = "2.4.0"
