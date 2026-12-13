@@ -1,0 +1,6 @@
+[package]
+name = "wineregistry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lossless parser for Wine's registry files (system.reg, user.reg, userdef.reg)"

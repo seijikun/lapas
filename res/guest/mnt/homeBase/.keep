@@ -94,19 +94,14 @@ base:delete user:keep .wineManager/userdata
 
 # LAPAS UMUManager
 # --------------------------------------------------------
-# The wine bottles are always provided by base - users can only overwrite userspecific files, such as
-# the user registry and userdata
-base:keep user:delete .umuManager
+# The bottles live in /games/umuManager - users keep their persisted files and registry keys
+base:delete user:keep .umuManager
 # runtime files
 base:keep user:delete .local/share/umu
 base:keep user:delete .local/share/Steam
 base:keep user:delete .steam
 # temporary pressure-vessel environments
 base:delete user:delete .local/share/umu/steamrt*/var/tmp-*
-# user specific files
-base:delete user:keep .umuManager/bottles/*/prefix/user.reg
-base:delete user:keep .umuManager/bottles/*/prefix/userdef.reg
-base:delete user:keep .umuManager/bottles/*/prefix/drive_c/users/steamuser
 
 
 # Rules of the admins

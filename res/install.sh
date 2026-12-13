@@ -80,7 +80,8 @@ in_guest zypper --non-interactive install -y -l --force-resolution \
 	libvulkan_intel libvulkan_intel-32bit xf86-video-intel ucode-intel \
 	libvulkan_nouveau libvulkan_nouveau-32bit xf86-video-nouveau \
 	xf86-video-qxl \
-	nano autorandr zenity libnotify-tools wine-staging python3-gst gstreamer-rtsp-server-devel
+	nano autorandr zenity libnotify-tools wine-staging python3-gst gstreamer-rtsp-server-devel \
+	fuse-overlayfs
 
 section "Services"
 in_guest systemctl disable ModemManager || true

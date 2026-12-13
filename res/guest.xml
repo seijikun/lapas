@@ -47,6 +47,17 @@
 			<file name="powerdevilrc"/>
 		</dir>
 	</dir>
+	<!-- the games, owned by the base user (who installs them), e.g. lapasUmuManager's repository -->
+	<dir name="games" uid="1000" gid="1000">
+		<dir name="umuManager">
+			<dir name="bottles">
+				<file name="README.txt"/>
+			</dir>
+			<dir name="protons">
+				<file name="README.txt"/>
+			</dir>
+		</dir>
+	</dir>
 	<dir name="mnt">
 		<dir name="homeBase" uid="1000" gid="1000">
 			<file name=".bashrc"/>
@@ -57,27 +68,7 @@
 					<file name="lapasAudioStreamRecv" mode="0755"/>
 					<file name="lapasAudioStreamSend" mode="0755"/>
 					<file name="lapasInitGoldbergSettings" mode="0755"/>
-					<file name="lapasUmuManager" mode="0755"/>
 					<file name="lapasWineManager" mode="0755"/>
-					<dir name="umgr">
-						<file name="desktopentry.py"/>
-						<file name="gpuinfo.py"/>
-						<file name="zenity.py"/>
-					</dir>
-				</dir>
-			</dir>
-			<dir name=".umuManager">
-				<dir name="hookHelpers">
-					<file name="README.txt"/>
-					<file name="files.py"/>
-					<file name="goldberg.py"/>
-					<file name="keygen.py"/>
-					<file name="progressio.py"/>
-					<file name="regedit.py"/>
-					<file name="resolution.py"/>
-					<file name="tmpfolder.py"/>
-					<file name="unpack.py"/>
-					<file name="userdata.py"/>
 				</dir>
 			</dir>
 			<dir name=".wineManager">

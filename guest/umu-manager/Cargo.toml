@@ -1,0 +1,23 @@
+[package]
+name = "lapas-umu-manager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Runs inside the LAPAS guest OS: Wine bottles started on a throw-away overlay of their prefix, with per-player persistence"
+
+[[bin]]
+name = "lapasUmuManager"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+flate2.workspace = true
+indicatif.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+rustix = { workspace = true, features = ["process"] }
+serde.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+toml.workspace = true
+wineregistry.workspace = true

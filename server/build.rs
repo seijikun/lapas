@@ -1,5 +1,5 @@
-//! Packs `res/guest` (ownership and modes from `res/guest.xml`) plus the guest agent and its PAM
-//! module into two tarballs: `guest.tar` with everything that replaces existing files, and
+//! Packs `res/guest` (ownership and modes from `res/guest.xml`) plus the guest agent, its PAM
+//! module and lapasUmuManager into two tarballs: `guest.tar` with everything that replaces existing files, and
 //! `guest-initial.tar` with the files and links marked `overwrite="false"`, which are only created
 //! when missing. `guest.tar` holds all folders, so it has to be extracted first. Both are built for the host's target (glibc; the guest's glibc must not be
 //! older than the build host's) by a nested cargo build into `target/guest-agent`. The PAM module
@@ -23,10 +23,12 @@ const MTIME: u64 = 1_767_225_600;
 const AGENT_PATH: &str = "usr/lib/lapas/lapas-guest-agent";
 /// Where the guest's PAM looks for `pam_lapas.so`.
 const PAM_MODULE_PATH: &str = "usr/lib64/security/pam_lapas.so";
+/// lapasUmuManager, in every user's PATH (the desktop launchers run it by name).
+const UMU_MANAGER_PATH: &str = "usr/local/bin/lapasUmuManager";
 
 // ###############################################################
 
-/// Build the guest agent and its PAM module and bundle them with `res/guest` into `$OUT_DIR/guest.tar`
+/// Build the guest agent, its PAM module and lapasUmuManager and bundle them with `res/guest` into `$OUT_DIR/guest.tar`
 /// and `$OUT_DIR/guest-initial.tar`.
 fn main() {
 	println!("cargo:rerun-if-changed=../res/guest");
@@ -36,14 +38,19 @@ fn main() {
 	println!("cargo:rerun-if-changed=../guest");
 	println!("cargo:rerun-if-changed=../crates/keeprules");
 	println!("cargo:rerun-if-changed=../crates/userdb-varlink");
+	println!("cargo:rerun-if-changed=../crates/wineregistry");
 	// the guest agent's API; the server's own dependency on it doesn't rerun this script
 	println!("cargo:rerun-if-changed=../crates/lapas-api");
 	println!("cargo:rerun-if-changed=../Cargo.lock");
 	let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-	let built = build_guest_binaries(&workspace).unwrap_or_else(|e| panic!("building the guest agent failed: {e}"));
+	let built = build_guest_binaries(&workspace).unwrap_or_else(|e| panic!("building the guest binaries failed: {e}"));
 	let res = workspace.join("res");
 	let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-	let extra = [(built.join("lapas-guest-agent"), AGENT_PATH), (built.join("libpam_lapas.so"), PAM_MODULE_PATH)];
+	let extra = [
+		(built.join("lapas-guest-agent"), AGENT_PATH),
+		(built.join("libpam_lapas.so"), PAM_MODULE_PATH),
+		(built.join("lapasUmuManager"), UMU_MANAGER_PATH),
+	];
 	if let Err(e) = bundle(&res.join("guest"), &res.join("guest.xml"), &extra, &out) {
 		panic!("bundling res/guest failed: {e}");
 	}
@@ -73,14 +80,14 @@ fn build_web(web: &Path) -> Result<(), String> {
 	npm(&["run", "build"])
 }
 
-/// Nested cargo build of the guest agent and its PAM module; returns the folder with both. Its own
+/// Nested cargo build of the guest agent, its PAM module and lapasUmuManager; returns the folder with them. Its own
 /// target dir avoids waiting for the lock on the outer build's target dir.
 fn build_guest_binaries(workspace: &Path) -> Result<PathBuf, String> {
 	let target_dir = workspace.join("target/guest-agent");
 	let mut cargo = Command::new(std::env::var("CARGO").unwrap());
 	cargo
 		.current_dir(workspace)
-		.args(["build", "--release", "--locked", "-p", "lapas-guest-agent", "-p", "pam-lapas"]);
+		.args(["build", "--release", "--locked", "-p", "lapas-guest-agent", "-p", "pam-lapas", "-p", "lapas-umu-manager"]);
 	cargo.arg("--target-dir").arg(&target_dir);
 	// the outer build's settings (flags, jobserver, wrappers) are not meant for this build
 	for (key, _) in std::env::vars() {
