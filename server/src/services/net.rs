@@ -13,24 +13,41 @@ use tokio::net::{TcpListener, UdpSocket};
 /// UDP socket bound to `addr` that only sends and receives on `nic` (SO_BINDTODEVICE).
 /// Broadcasts are allowed, so it also works for DHCP.
 pub fn udp_socket(addr: SocketAddr, nic: &str) -> io::Result<UdpSocket> {
+	UdpSocket::from_std(std_udp_socket(addr, nic)?)
+}
+
+/// [`udp_socket`] as a std socket, for code that takes those (non-blocking already).
+pub fn std_udp_socket(addr: SocketAddr, nic: &str) -> io::Result<std::net::UdpSocket> {
 	let socket = Socket::new(Domain::for_address(addr), Type::DGRAM, Some(Protocol::UDP))?;
 	socket.set_reuse_address(true)?;
 	socket.set_broadcast(true)?;
-	socket.bind_device(Some(nic.as_bytes()))?;
-	socket.set_nonblocking(true)?;
-	socket.bind(&addr.into())?;
-	UdpSocket::from_std(socket.into())
+	bind_on_nic(&socket, addr, nic)?;
+	Ok(socket.into())
 }
 
 /// TCP listener on `addr` that only accepts connections arriving on `nic` (SO_BINDTODEVICE).
 pub fn tcp_listener(addr: SocketAddr, nic: &str) -> io::Result<TcpListener> {
 	let socket = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
 	socket.set_reuse_address(true)?;
-	socket.bind_device(Some(nic.as_bytes()))?;
-	socket.set_nonblocking(true)?;
-	socket.bind(&addr.into())?;
+	bind_on_nic(&socket, addr, nic)?;
 	socket.listen(1024)?;
 	TcpListener::from_std(socket.into())
+}
+
+/// Bind `socket` to `addr` on `nic` (SO_BINDTODEVICE), non-blocking.
+///
+/// IP_FREEBIND lets the bind succeed while `nic` doesn't have `addr` yet: at boot, lapas can start
+/// before the network manager assigned it (`network-online.target` may only cover the upstream nic).
+/// The socket then serves once the address appears, instead of the start failing with
+/// EADDRNOTAVAIL.
+fn bind_on_nic(socket: &Socket, addr: SocketAddr, nic: &str) -> io::Result<()> {
+	match addr {
+		SocketAddr::V4(_) => socket.set_freebind_v4(true)?,
+		SocketAddr::V6(_) => socket.set_freebind_v6(true)?,
+	}
+	socket.bind_device(Some(nic.as_bytes()))?;
+	socket.set_nonblocking(true)?;
+	socket.bind(&addr.into())
 }
 
 /// Format a hardware address as `aa:bb:cc:dd:ee:ff`.

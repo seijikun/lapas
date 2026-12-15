@@ -17,10 +17,11 @@ use std::{
 use anyhow::{Context, Result, anyhow, bail};
 use tftp_rs::{
 	handler::{FsUpload, HandlerError, ReadRequest, WriteRequest},
-	server::{ServerConfig, ServerEvent, run_on_interface_with_handler},
+	server::{ServerConfig, ServerEvent, run_with_socket},
 };
 use tokio::sync::{mpsc, watch};
 
+use super::net;
 use crate::{
 	config::Config,
 	datadir::Revision,
@@ -110,8 +111,11 @@ pub async fn run(config: &Config, store: ImageStore) -> Result<()> {
 		..Default::default()
 	};
 	let (addr, nic) = (config.tftp.listen_addr, &config.network.internal.nic);
+	// bound here rather than by tftp-rs, for IP_FREEBIND. Its transfer sockets then aren't bound to
+	// the nic, but they are connected to the client, so they only talk to it
+	let socket = net::std_udp_socket(addr, nic).with_context(|| format!("binding {addr} on {nic}"))?;
 	tracing::info!(%addr, %nic, "tftp server listening");
-	run_on_interface_with_handler(addr, nic, handler, events, shutdown_rx, server_config).await
+	run_with_socket(socket, handler, events, shutdown_rx, server_config).await
 }
 
 /// Log what the server reports. The handler logs requests itself; progress is not logged.
