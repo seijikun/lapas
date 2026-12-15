@@ -30,7 +30,7 @@ args = []
 const DEFAULT_HOOKS: &str = r#"# Hooks of this bottle, run in each session as the user (see README: Hooks).
 # Only function definitions belong here. A non-zero return of a pre_* function vetoes the start.
 # Helpers: lapas_screen_width, lapas_screen_height, lapas_fill_template, lapas_random_key,
-# lapas_goldberg_config (see README: Hooks).
+# lapas_goldberg_config, lapas_reg_set (see README: Hooks).
 
 function pre_restore() {
 	lapas_goldberg_config

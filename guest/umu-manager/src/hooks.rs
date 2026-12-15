@@ -3,14 +3,17 @@
 //! helpers ([`HELPERS`]), sources hooks.sh and calls the stage's function if it is defined.
 //! Shell variables do not carry over between stages: state belongs in $LAPAS_SESSION_PATH.
 //! A non-zero return of a pre_* function vetoes the run; of a post_* function it is only reported.
+//! Helpers that need Rust call back into lapasUmuManager (`session …`), see [`hook_prefix`].
 
 use std::{
+	env,
 	ffi::OsString,
-	path::Path,
+	path::{Path, PathBuf},
 	process::{Command, Stdio},
 };
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
+use wineregistry::{KeyPath, RegFile, Value};
 
 // ###############################################################
 // # CONSTANTS
@@ -42,6 +45,10 @@ lapas_fill_template() {
 
 # lapas_random_key <alphabet> <length>: a random key, e.g. lapas_random_key 'A-Z0-9' 25.
 lapas_random_key() { LC_ALL=C tr -dc "$1" </dev/urandom | head -c "$2"; echo; }
+
+# lapas_reg_set <key> <name> <type> <value>...: sets a value in the session's registry. Types:
+# sz, expand_sz, multi_sz (one value per string), dword, qword (decimal or 0x...), binary (hex bytes).
+lapas_reg_set() { "$LAPAS_UMU_MANAGER" session regSet -- "$@"; }
 
 # lapas_goldberg_config [name]: the account name ($USER by default) of the Goldberg Steam
 # emulator and its gbe_fork, in the persist data folder (always rewritten for the base user).
@@ -104,6 +111,7 @@ pub fn run(script: &Path, folder: &Path, stage: Stage, env: Vec<(&str, OsString)
 		.current_dir(folder)
 		.stdin(Stdio::null())
 		.env("LAPAS_HOOK", stage.name())
+		.env("LAPAS_UMU_MANAGER", env::current_exe()?)
 		.envs(env)
 		.status()?;
 	match (status.success(), stage) {
@@ -112,4 +120,29 @@ pub fn run(script: &Path, folder: &Path, stage: Stage, env: Vec<(&str, OsString)
 		(false, _) => eprintln!("Warning: the {} hook failed ({status})", stage.name()),
 	}
 	Ok(())
+}
+
+// ###############################################################
+// # Helpers in Rust (called by the bash helpers)
+
+/// The session's overlay ($LAPAS_PREFIX), for helpers called by a hook: refused outside a hook.
+fn hook_prefix() -> Result<PathBuf> {
+	if env::var_os("LAPAS_HOOK").is_none() {
+		bail!("Only available to the hooks of a running session");
+	}
+	Ok(PathBuf::from(env::var_os("LAPAS_PREFIX").context("LAPAS_PREFIX is not set")?))
+}
+
+/// `lapas_reg_set`: sets a value of a key (Windows notation, e.g. `HKCU\Software\App`) in the
+/// session's registry files. Wine is not running while hooks run, so the files are complete.
+pub fn reg_set(key: &str, name: &str, value: Value) -> Result<()> {
+	let prefix = hook_prefix()?;
+	let key = KeyPath::parse(key).with_context(|| format!("Not a key below HKCU, HKLM or HKU\\.Default: {key}"))?;
+	let path = prefix.join(key.file);
+	if !path.is_file() {
+		bail!("{} does not exist", path.display());
+	}
+	let mut registry = RegFile::read(&path).with_context(|| format!("{}", path.display()))?;
+	registry.set_value(&key.path, name, &value);
+	registry.write(&path).with_context(|| format!("{}", path.display()))
 }

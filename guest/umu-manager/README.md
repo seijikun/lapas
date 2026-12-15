@@ -141,7 +141,8 @@ Environment: `LAPAS_HOOK` (stage), `LAPAS_BOTTLE`, `LAPAS_SHORTCUT`, `LAPAS_UNIT
 `LAPAS_BOTTLE_PATH`, `LAPAS_BOTTLE_PREFIX` (the real prefix), `LAPAS_PREFIX` (the overlay the
 application runs in), `LAPAS_SESSION_PATH`, `LAPAS_OVERLAY_UPPER`, `LAPAS_OVERLAY_WORK`,
 `LAPAS_USER_PATH` (`~/.umuManager/<bottle>`), `LAPAS_PERSIST_DATA`, `LAPAS_PERSIST_REGISTRY`,
-`LAPAS_PROTON`, `LAPAS_IS_BASE_USER` (`1`/`0`), and after the run `LAPAS_EXIT_CODE`.
+`LAPAS_PROTON`, `LAPAS_IS_BASE_USER` (`1`/`0`), `LAPAS_UMU_MANAGER` (the running lapasUmuManager,
+for the helpers), and after the run `LAPAS_EXIT_CODE`.
 
 Helpers (defined before `hooks.sh` is sourced):
 

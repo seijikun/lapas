@@ -5,7 +5,7 @@
 //! (`#time=`, `#class=`, ...) and value lines (`"name"=data`, `@=data`, long ones continued on
 //! lines after a trailing backslash). Every block keeps its lines as written (see [`Line`]), so
 //! writing a parsed file reproduces it byte for byte, except for blank lines: only the one Wine
-//! writes before each key is kept.
+//! writes before each key is kept. Setting a value ([`RegFile::set_value`]) changes only its own line.
 
 use std::{
 	collections::BTreeMap,
@@ -51,14 +51,15 @@ impl KeyPath {
 	}
 
 	/// A key in Windows notation (`HKCU\Software\App`, `HKEY_LOCAL_MACHINE\...`), ignoring case
-	/// and a trailing backslash. None for unknown hives and for a hive itself.
+	/// and a trailing backslash, its path escaped as Wine writes it. None for unknown hives and
+	/// for a hive itself.
 	pub fn parse(key: &str) -> Option<KeyPath> {
 		let key = key.trim_end_matches('\\');
 		HIVES.iter().find_map(|(prefixes, file)| {
 			let rest = prefixes
 				.iter()
 				.find_map(|prefix| strip_prefix_ignore_case(key, prefix)?.strip_prefix('\\'))?;
-			(!rest.is_empty()).then(|| KeyPath::new(file, rest.replace('\\', "\\\\")))
+			(!rest.is_empty()).then(|| KeyPath::new(file, escape(rest, ['[', ']'])))
 		})
 	}
 
@@ -189,6 +190,22 @@ impl RegFile {
 	pub fn append(&mut self, keys: Vec<Key>) {
 		self.keys.extend(keys);
 	}
+
+	/// Sets a value of the key at `path` (as written, see [`KeyPath`]; found ignoring case): replaces
+	/// the value's data, or adds the value at the key's end. A missing
+	/// key is appended (Wine creates its parent keys itself when it loads the file). `name` "" or
+	/// "@" is the key's default value.
+	pub fn set_value(&mut self, path: &str, name: &str, value: &Value) {
+		let name = match name {
+			"" | "@" => None,
+			name => Some(escape(name, ['"', '"'])),
+		};
+		let line = Line::Value { name, data: value.data() };
+		match self.keys.iter_mut().find(|key| key.path.eq_ignore_ascii_case(path)) {
+			Some(key) => key.set_value(line),
+			None => self.append(vec![Key::new(path, SystemTime::now(), vec![line])]),
+		}
+	}
 }
 
 /// The path of a `[path] <time>` line: up to the first `]` not escaped by a backslash.
@@ -235,6 +252,22 @@ impl Key {
 			.into_iter()
 			.chain(values)
 			.collect(),
+		}
+	}
+
+	/// Replaces the value of the same name (compared ignoring case), or adds it at the end.
+	fn set_value(&mut self, value: Line) {
+		let Line::Value { name, .. } = &value else {
+			return;
+		};
+		let same_name = |line: &Line| match (line, name) {
+			(Line::Value { name: Some(found), .. }, Some(name)) => found.eq_ignore_ascii_case(name),
+			(Line::Value { name: None, .. }, None) => true,
+			_ => false,
+		};
+		match self.lines.iter().position(same_name) {
+			Some(index) => self.lines[index] = value,
+			None => self.lines.push(value),
 		}
 	}
 
@@ -337,6 +370,92 @@ impl Line {
 }
 
 // ###############################################################
+// # Values
+
+/// A registry value's type and data.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+	/// REG_SZ
+	Sz(String),
+	/// REG_EXPAND_SZ
+	ExpandSz(String),
+	/// REG_MULTI_SZ
+	MultiSz(Vec<String>),
+	/// REG_DWORD
+	Dword(u32),
+	/// REG_QWORD
+	Qword(u64),
+	/// REG_BINARY
+	Binary(Vec<u8>),
+}
+
+impl Value {
+	/// The data as written after the `=` of a value line. Strings other than REG_SZ are written
+	/// as `hex(n):` (UTF-16LE with terminators), which Wine reads for any type.
+	pub fn data(&self) -> String {
+		match self {
+			Value::Sz(text) => quote(text),
+			Value::ExpandSz(text) => hex("hex(2):", &utf16z(text)),
+			Value::MultiSz(texts) => {
+				let mut bytes: Vec<u8> = texts.iter().flat_map(|text| utf16z(text)).collect();
+				bytes.extend([0, 0]);
+				hex("hex(7):", &bytes)
+			},
+			Value::Dword(number) => format!("dword:{number:08x}"),
+			Value::Qword(number) => hex("hex(b):", &number.to_le_bytes()),
+			Value::Binary(bytes) => hex("hex:", bytes),
+		}
+	}
+}
+
+/// A text as Wine writes it between `delimiters` (`""` for values, `[]` for key paths): a
+/// backslash before backslashes and the delimiters, C or octal escapes below 32 and hex
+/// escapes above 127 (UTF-16 units), 4 digits when a hex digit follows.
+fn escape(text: &str, delimiters: [char; 2]) -> String {
+	const ESCAPES: &[u8; 32] = b".......abtnvfr.............e....";
+	let units: Vec<u16> = text.encode_utf16().collect();
+	let mut escaped = String::new();
+	for (index, &unit) in units.iter().enumerate() {
+		let next = units.get(index + 1).and_then(|&next| char::from_u32(next.into()));
+		if unit > 127 {
+			match next.is_some_and(|next| next.is_ascii_hexdigit()) {
+				true => escaped.push_str(&format!("\\x{unit:04x}")),
+				false => escaped.push_str(&format!("\\x{unit:x}")),
+			}
+		} else if unit < 32 {
+			match ESCAPES[unit as usize] {
+				b'.' if next.is_some_and(|next| ('0'..='7').contains(&next)) => escaped.push_str(&format!("\\{unit:03o}")),
+				b'.' => escaped.push_str(&format!("\\{unit:o}")),
+				letter => escaped.extend(['\\', letter as char]),
+			}
+		} else {
+			let char = unit as u8 as char;
+			if char == '\\' || delimiters.contains(&char) {
+				escaped.push('\\');
+			}
+			escaped.push(char);
+		}
+	}
+	escaped
+}
+
+/// A value name or REG_SZ data, quoted and escaped.
+fn quote(text: &str) -> String {
+	format!("\"{}\"", escape(text, ['"', '"']))
+}
+
+/// A string as UTF-16LE bytes with its terminator.
+fn utf16z(text: &str) -> Vec<u8> {
+	text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
+}
+
+/// Bytes as `<prefix>01,02,...`.
+fn hex(prefix: &str, bytes: &[u8]) -> String {
+	let bytes: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+	format!("{prefix}{}", bytes.join(","))
+}
+
+// ###############################################################
 
 #[cfg(test)]
 mod tests {
@@ -414,6 +533,44 @@ mod tests {
 		let other = RegFile::parse("[New] 1\n\"X\"=dword:00000001\n");
 		file.append(other.keys);
 		assert_eq!(file.text(), format!("{}\n\n[New] 1\n\"X\"=dword:00000001\n", SAMPLE.trim_end()));
+	}
+
+	#[test]
+	fn set_value_replaces_only_its_lines() {
+		let mut file = RegFile::parse(SAMPLE);
+		file.set_value("software\\\\app", "DATA", &Value::Dword(1504));
+		file.set_value("Software\\\\App", "New", &Value::Sz("a\"b\\c".to_string()));
+		file.set_value("Software\\\\Other", "@", &Value::Qword(1));
+		let expected = SAMPLE
+			.replace("\"Data\"=hex:01,02,\\\n  03,04\n", "\"DATA\"=dword:000005e0\n")
+			.replace("@=\"default\"\n", "@=\"default\"\n\"New\"=\"a\\\"b\\\\c\"\n")
+			.replace("\"X\"=\"y\"\n", "\"X\"=\"y\"\n@=hex(b):01,00,00,00,00,00,00,00\n");
+		assert_eq!(file.text(), expected);
+	}
+
+	#[test]
+	fn set_value_appends_missing_keys() {
+		let mut file = RegFile::parse(SAMPLE.trim_end());
+		file.set_value("Software\\\\New", "Level", &Value::Dword(3));
+		let text = file.text();
+		assert!(text.starts_with(&format!("{}\n\n[Software\\\\New] ", SAMPLE.trim_end())));
+		assert!(text.ends_with("\n\"Level\"=dword:00000003\n"));
+		assert_eq!(RegFile::parse(&text).keys.len(), 4);
+	}
+
+	#[test]
+	fn values_are_written_like_wine() {
+		assert_eq!(
+			Value::Sz("ä1 äx\n\u{1}2\u{1}".to_string()).data(),
+			"\"\\x00e41 \\xe4x\\n\\0012\\1\""
+		);
+		assert_eq!(Value::ExpandSz("%A%".to_string()).data(), "hex(2):25,00,41,00,25,00,00,00");
+		assert_eq!(
+			Value::MultiSz(vec!["a".into(), "b".into()]).data(),
+			"hex(7):61,00,00,00,62,00,00,00,00,00"
+		);
+		assert_eq!(Value::Binary(vec![1, 255]).data(), "hex:01,ff");
+		assert_eq!(KeyPath::parse("HKCU\\A[1]\\B").unwrap().path, "A\\[1\\]\\\\B");
 	}
 
 	#[test]
