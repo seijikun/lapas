@@ -34,6 +34,7 @@ pub struct Cli {
 impl Cli {
 	/// Runs the parsed command and returns its exit code.
 	pub fn run(self) -> Result<ExitCode> {
+		crate::env::check_tools()?;
 		let repo = Repo::open()?;
 		match self.command {
 			Cmd::Bottles(command) => command.run(&repo),
