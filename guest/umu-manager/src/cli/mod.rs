@@ -1,8 +1,10 @@
 //! The command line: the top-level commands, which use a bottle, and the nested groups
-//! `bottles` (bottles.rs) and `system` (system.rs).
+//! `bottles` (bottles.rs), `protons` (protons.rs), `system` (system.rs) and the hidden
+//! `session` (session.rs).
 
 mod bottles;
 mod protons;
+mod session;
 mod system;
 
 // ###############################################################
@@ -47,7 +49,7 @@ impl Cli {
 				let binary = std::path::absolute(binary)?;
 				run_in_bottle(&repo, &repo.bottle(&bottle)?, &binary.to_string_lossy(), &args)
 			},
-			Cmd::Session { bottle, shortcut, persist } => Ok(exit_code(Session::setup(&repo, &bottle, &shortcut, persist)?.run()?)),
+			Cmd::Session(command) => command.run(&repo),
 		}
 	}
 }
@@ -67,7 +69,7 @@ fn exit_code(status: ExitStatus) -> ExitCode {
 
 // ###############################################################
 
-/// The top-level commands: the bottles and system groups, and the commands that use a bottle.
+/// The top-level commands: the command groups, and the commands that use a bottle.
 #[derive(Subcommand)]
 #[command(rename_all = "camelCase")]
 enum Cmd {
@@ -113,12 +115,7 @@ enum Cmd {
 		#[arg(trailing_var_arg = true, allow_hyphen_values = true)]
 		args: Vec<String>,
 	},
-	/// (internal, in the application's systemd unit) Mount the prefix and run the application
-	#[command(hide = true)]
-	Session {
-		bottle: String,
-		shortcut: String,
-		#[arg(long)]
-		persist: bool,
-	},
+	/// (internal) Commands that only work inside a running session
+	#[command(subcommand, hide = true)]
+	Session(session::SessionCmd),
 }

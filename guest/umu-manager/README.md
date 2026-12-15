@@ -38,7 +38,7 @@ as the user, no root and no sudo involved:
    run `systemctl --user import-environment DISPLAY XAUTHORITY WAYLAND_DISPLAY` first.
    A unit of that name can only exist once, so systemd refuses a second start of the same
    bottle by the same user ("Unit … was already loaded"). `systemctl --user stop lapas-umu-<bottle>` kills it.
-2. **`session`, in the unit:** in the unit's runtime directory `$XDG_RUNTIME_DIR/lapas-umu-<bottle>`
+2. **`session run`, in the unit:** in the unit's runtime directory `$XDG_RUNTIME_DIR/lapas-umu-<bottle>`
    (the temporary folder; a tmpfs, removed by systemd afterwards):
    - creates `prefix/`, `overlay/upper` and `overlay/work`
    - mounts a fuse-overlayfs onto `prefix/`: the bottle's prefix as the read-only lower layer,

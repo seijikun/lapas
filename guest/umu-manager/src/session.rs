@@ -3,12 +3,12 @@
 //! and an upper layer on the user's runtime tmpfs. Nothing the application writes survives it.
 //! Everything runs as the user, no root involved:
 //!
-//!   start    systemd-run --user: a transient unit of the user's systemd, named after the
-//!            bottle. systemd refuses a second unit of the same name, so each user runs a
-//!            bottle only once at a time. Its runtime directory is the session's folder. The application
-//!            gets the user manager's environment (display, session bus, ...: imported by the
-//!            desktop session at login), not the caller's.
-//!   session  (in the unit) mounts the overlay, runs umu-run, unmounts the overlay again
+//!   start        systemd-run --user: a transient unit of the user's systemd, named after the
+//!                bottle. systemd refuses a second unit of the same name, so each user runs a
+//!                bottle only once at a time. Its runtime directory is the session's folder. The
+//!                application gets the user manager's environment (display, session bus, ...:
+//!                imported by the desktop session at login), not the caller's.
+//!   session run  (in the unit) mounts the overlay, runs umu-run, unmounts the overlay again
 //!
 //! With `--persist` (base user only), the application runs directly in the bottle's prefix instead:
 //! no overlay, no hooks, no persisted files or registry keys, like winecfg and exec.
@@ -93,7 +93,7 @@ impl<'a> Session<'a> {
 	}
 
 	/// Starts the session as a transient unit of the user's systemd and waits for it, with a
-	/// progress window. The unit runs `session`, which calls [`Session::run`].
+	/// progress window. The unit runs `session run`, which calls [`Session::run`].
 	pub fn start(&self) -> Result<ExitStatus> {
 		let unit = Self::unit_name(&self.bottle.name);
 		// Unmounts a leftover overlay when the unit is killed (quietly: usually already
@@ -111,7 +111,7 @@ impl<'a> Session<'a> {
 			.arg(format!("--property=ExecStopPost={unmount}"))
 			.arg("--")
 			.arg(env::current_exe()?)
-			.args(["session", &self.bottle.name, &self.shortcut.name])
+			.args(["session", "run", &self.bottle.name, &self.shortcut.name])
 			.args(self.persist.then_some("--persist"));
 		ui::run_with_progress(&mut command, &self.shortcut.settings.name)
 	}
