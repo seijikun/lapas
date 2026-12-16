@@ -196,15 +196,27 @@ impl RegFile {
 	/// key is appended (Wine creates its parent keys itself when it loads the file). `name` "" or
 	/// "@" is the key's default value.
 	pub fn set_value(&mut self, path: &str, name: &str, value: &Value) {
-		let name = match name {
-			"" | "@" => None,
-			name => Some(escape(name, ['"', '"'])),
+		let line = Line::Value {
+			name: value_name(name),
+			data: value.data(),
 		};
-		let line = Line::Value { name, data: value.data() };
 		match self.keys.iter_mut().find(|key| key.path.eq_ignore_ascii_case(path)) {
 			Some(key) => key.set_value(line),
 			None => self.append(vec![Key::new(path, SystemTime::now(), vec![line])]),
 		}
+	}
+
+	/// The key at `path` (as written, see [`KeyPath`]; found ignoring case).
+	pub fn key(&self, path: &str) -> Option<&Key> {
+		self.keys.iter().find(|key| key.path.eq_ignore_ascii_case(path))
+	}
+}
+
+/// A value name as written (escaped, without quotes), None for the default value ("" or "@").
+fn value_name(name: &str) -> Option<String> {
+	match name {
+		"" | "@" => None,
+		name => Some(escape(name, ['"', '"'])),
 	}
 }
 
@@ -255,17 +267,22 @@ impl Key {
 		}
 	}
 
+	/// The data of the value named `name` ("" or "@": the default value; found ignoring case): as
+	/// written, continuation lines joined.
+	pub fn value(&self, name: &str) -> Option<String> {
+		let name = value_name(name);
+		self.lines.iter().find_map(|line| match line {
+			Line::Value { data, .. } if line.name_eq(&name) => Some(joined(data)),
+			_ => None,
+		})
+	}
+
 	/// Replaces the value of the same name (compared ignoring case), or adds it at the end.
 	fn set_value(&mut self, value: Line) {
 		let Line::Value { name, .. } = &value else {
 			return;
 		};
-		let same_name = |line: &Line| match (line, name) {
-			(Line::Value { name: Some(found), .. }, Some(name)) => found.eq_ignore_ascii_case(name),
-			(Line::Value { name: None, .. }, None) => true,
-			_ => false,
-		};
-		match self.lines.iter().position(same_name) {
+		match self.lines.iter().position(|line| line.name_eq(name)) {
 			Some(index) => self.lines[index] = value,
 			None => self.lines.push(value),
 		}
@@ -355,6 +372,15 @@ impl Line {
 			})
 		});
 		quoted.unwrap_or(Line::Raw(line))
+	}
+
+	/// Whether this is a value with the name `name` (as written, None for `@`), compared ignoring case.
+	fn name_eq(&self, name: &Option<String>) -> bool {
+		match (self, name) {
+			(Line::Value { name: Some(found), .. }, Some(name)) => found.eq_ignore_ascii_case(name),
+			(Line::Value { name: None, .. }, None) => true,
+			_ => false,
+		}
 	}
 
 	/// Appends the line's text, without a line ending.
@@ -546,6 +572,17 @@ mod tests {
 			.replace("@=\"default\"\n", "@=\"default\"\n\"New\"=\"a\\\"b\\\\c\"\n")
 			.replace("\"X\"=\"y\"\n", "\"X\"=\"y\"\n@=hex(b):01,00,00,00,00,00,00,00\n");
 		assert_eq!(file.text(), expected);
+	}
+
+	#[test]
+	fn keys_and_values_are_found_ignoring_case() {
+		let file = RegFile::parse(SAMPLE);
+		let key = file.key("software\\\\app").unwrap();
+		assert_eq!(key.value("data").as_deref(), Some("hex:01,02,03,04"));
+		assert_eq!(key.value("@").as_deref(), Some("\"default\""));
+		assert_eq!(key.value("").as_deref(), Some("\"default\""));
+		assert_eq!(key.value("Level"), None);
+		assert!(file.key("Software\\\\None").is_none());
 	}
 
 	#[test]

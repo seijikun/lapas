@@ -8,7 +8,11 @@ use clap::{Subcommand, ValueEnum};
 use wineregistry::Value;
 
 use super::exit_code;
-use crate::{hooks, repo::Repo, session::Session};
+use crate::{
+	hooks::{self, RegSetCondition},
+	repo::Repo,
+	session::Session,
+};
 
 // ###############################################################
 
@@ -25,14 +29,22 @@ pub enum SessionCmd {
 	},
 	/// (in a hook: lapas_reg_set) Set a value in the session's registry
 	RegSet {
+		/// Only set the value when it does not exist
+		#[arg(long = "if-missing", group = "condition")]
+		if_missing: bool,
+		/// Only set the value when it is as in the bottle's prefix (missing there too counts)
+		#[arg(long = "if-unchanged", group = "condition")]
+		if_unchanged: bool,
 		/// Key in Windows notation, e.g. HKCU\Software\App (created when missing)
 		key: String,
 		/// Value name ("" or "@": the key's default value)
+		#[arg(allow_hyphen_values = true)]
 		name: String,
 		/// Value type
 		#[arg(value_enum)]
 		kind: ValueKind,
 		/// The data: one string or number, several strings for multi_sz, hex bytes for binary
+		#[arg(trailing_var_arg = true, allow_hyphen_values = true)]
 		values: Vec<String>,
 	},
 }
@@ -92,8 +104,20 @@ impl SessionCmd {
 	pub fn run(self, repo: &Repo) -> Result<ExitCode> {
 		match self {
 			SessionCmd::Run { bottle, shortcut, persist } => Ok(exit_code(Session::setup(repo, &bottle, &shortcut, persist)?.run()?)),
-			SessionCmd::RegSet { key, name, kind, values } => {
-				hooks::reg_set(&key, &name, kind.value(values)?)?;
+			SessionCmd::RegSet {
+				if_missing,
+				if_unchanged,
+				key,
+				name,
+				kind,
+				values,
+			} => {
+				let condition = match (if_missing, if_unchanged) {
+					(true, _) => RegSetCondition::IfMissing,
+					(_, true) => RegSetCondition::IfUnchanged,
+					_ => RegSetCondition::Always,
+				};
+				hooks::reg_set(&key, &name, kind.value(values)?, condition)?;
 				Ok(ExitCode::SUCCESS)
 			},
 		}

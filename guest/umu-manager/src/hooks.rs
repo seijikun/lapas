@@ -46,9 +46,8 @@ lapas_fill_template() {
 # lapas_random_key <alphabet> <length>: a random key, e.g. lapas_random_key 'A-Z0-9' 25.
 lapas_random_key() { LC_ALL=C tr -dc "$1" </dev/urandom | head -c "$2"; echo; }
 
-# lapas_reg_set <key> <name> <type> <value>...: sets a value in the session's registry. Types:
-# sz, expand_sz, multi_sz (one value per string), dword, qword (decimal or 0x...), binary (hex bytes).
-lapas_reg_set() { "$LAPAS_UMU_MANAGER" session regSet -- "$@"; }
+# lapas_reg_set [--if-missing | --if-unchanged] <key> <name> <type> <value>...
+lapas_reg_set() { "$LAPAS_UMU_MANAGER" session regSet "$@"; }
 
 # lapas_goldberg_config [name]: the account name ($USER by default) of the Goldberg Steam
 # emulator and its gbe_fork, in the persist data folder (always rewritten for the base user).
@@ -133,9 +132,33 @@ fn hook_prefix() -> Result<PathBuf> {
 	Ok(PathBuf::from(env::var_os("LAPAS_PREFIX").context("LAPAS_PREFIX is not set")?))
 }
 
+/// When `lapas_reg_set` sets a value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RegSetCondition {
+	/// Always.
+	Always,
+	/// Only when the value does not exist.
+	IfMissing,
+	/// Only when the value is as in the bottle's own prefix: the same data, or missing in both.
+	IfUnchanged,
+}
+
+impl RegSetCondition {
+	/// Whether to set the value, given its current data and its data in the bottle's prefix
+	/// (as written: both written by Wine, so equal values are written equally).
+	fn applies(&self, current: Option<&str>, original: impl FnOnce() -> Result<Option<String>>) -> Result<bool> {
+		Ok(match self {
+			RegSetCondition::Always => true,
+			RegSetCondition::IfMissing => current.is_none(),
+			RegSetCondition::IfUnchanged => current == original()?.as_deref(),
+		})
+	}
+}
+
 /// `lapas_reg_set`: sets a value of a key (Windows notation, e.g. `HKCU\Software\App`) in the
-/// session's registry files. Wine is not running while hooks run, so the files are complete.
-pub fn reg_set(key: &str, name: &str, value: Value) -> Result<()> {
+/// session's registry files, if the condition applies. Wine is not running while hooks run, so
+/// the files are complete.
+pub fn reg_set(key: &str, name: &str, value: Value, condition: RegSetCondition) -> Result<()> {
 	let prefix = hook_prefix()?;
 	let key = KeyPath::parse(key).with_context(|| format!("Not a key below HKCU, HKLM or HKU\\.Default: {key}"))?;
 	let path = prefix.join(key.file);
@@ -143,6 +166,47 @@ pub fn reg_set(key: &str, name: &str, value: Value) -> Result<()> {
 		bail!("{} does not exist", path.display());
 	}
 	let mut registry = RegFile::read(&path).with_context(|| format!("{}", path.display()))?;
+	let original = || {
+		let bottle_prefix = env::var_os("LAPAS_BOTTLE_PREFIX").context("LAPAS_BOTTLE_PREFIX is not set")?;
+		let original_path = Path::new(&bottle_prefix).join(key.file);
+		let original = RegFile::read(&original_path).with_context(|| format!("{}", original_path.display()))?;
+		Ok(original.key(&key.path).and_then(|found| found.value(name)))
+	};
+	let current = registry.key(&key.path).and_then(|found| found.value(name));
+	if !condition.applies(current.as_deref(), original)? {
+		return Ok(());
+	}
 	registry.set_value(&key.path, name, &value);
 	registry.write(&path).with_context(|| format!("{}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn reg_set_conditions() {
+		fn applies(condition: RegSetCondition, current: Option<&str>, original: Option<&str>) -> bool {
+			let original = original.map(str::to_string);
+			condition.applies(current, || Ok(original)).unwrap()
+		}
+		assert!(applies(RegSetCondition::Always, Some("dword:00000320"), None));
+		assert!(applies(RegSetCondition::IfMissing, None, Some("dword:00000320")));
+		assert!(!applies(RegSetCondition::IfMissing, Some("dword:00000320"), Some("dword:00000320")));
+		// unchanged: as in the prefix, or missing in both
+		assert!(applies(
+			RegSetCondition::IfUnchanged,
+			Some("dword:00000320"),
+			Some("dword:00000320")
+		));
+		assert!(applies(RegSetCondition::IfUnchanged, None, None));
+		// changed: other data, set by an earlier run, or deleted
+		assert!(!applies(
+			RegSetCondition::IfUnchanged,
+			Some("dword:00000780"),
+			Some("dword:00000320")
+		));
+		assert!(!applies(RegSetCondition::IfUnchanged, Some("dword:00000780"), None));
+		assert!(!applies(RegSetCondition::IfUnchanged, None, Some("dword:00000320")));
+	}
 }
