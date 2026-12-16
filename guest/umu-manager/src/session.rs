@@ -202,7 +202,7 @@ impl<'a> Session<'a> {
 		persist::registry::save(&self.prefix_path(), &registry, &keys)?;
 		self.run_hook(Stage::PostSave, Some(status))?;
 		if self.repo.is_base_user() {
-			persist::files::print_changes(&self.overlay_upper_path())?;
+			persist::files::print_changes(&self.overlay_upper_path(), &paths)?;
 			persist::registry::print_changes(&self.bottle.prefix_path(), &self.prefix_path())?;
 		}
 		Ok(status)

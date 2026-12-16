@@ -4,7 +4,8 @@
 //! folder is copied back into the overlay.
 
 use std::{
-	fs, io,
+	env, fs,
+	io::{self, IsTerminal},
 	os::unix::fs::symlink,
 	path::{Component, Path, PathBuf},
 };
@@ -88,21 +89,29 @@ fn copy_recursive(source: &Path, target: &Path) -> io::Result<()> {
 }
 
 /// Prints every path in the overlay's upper layer, relative to the prefix: what the application changed.
-/// fuse-overlayfs' whiteouts (.wh.<name>) are shown as the deleted <name>.
-pub fn print_changes(upper: &Path) -> Result<()> {
-	let mut paths = Vec::new();
-	collect_changed_paths(upper, Path::new(""), &mut paths)?;
-	paths.sort();
-	println!("Changed in the prefix (relative paths, for the bottle's persist list):");
-	for path in paths {
-		println!("  {path}");
+/// fuse-overlayfs' whiteouts (.wh.<name>) are shown as the deleted <name>. On a terminal, the paths
+/// that `persisted` (the bottle's persist list) covers are green: listed, or below a listed one.
+pub fn print_changes(upper: &Path, persisted: &[PathBuf]) -> Result<()> {
+	let mut changes = Vec::new();
+	collect_changed_paths(upper, Path::new(""), &mut changes)?;
+	changes.sort();
+	let color = io::stdout().is_terminal() && env::var_os("NO_COLOR").is_none();
+	println!(
+		"Changed in the prefix (relative paths, for the bottle's persist list{}):",
+		if color { "; green: persisted" } else { "" }
+	);
+	for (line, path) in changes {
+		match color && persisted.iter().any(|entry| path.starts_with(entry)) {
+			true => println!("  \x1b[32m{line}\x1b[0m"),
+			false => println!("  {line}"),
+		}
 	}
 	Ok(())
 }
 
-/// Collects the paths below `folder` (named relative to `relative`) into `paths`, leaving out the
-/// [`UNLISTED_CHANGES`].
-fn collect_changed_paths(folder: &Path, relative: &Path, paths: &mut Vec<String>) -> io::Result<()> {
+/// Collects the paths below `folder` (named relative to `relative`) into `changes`, leaving out the
+/// [`UNLISTED_CHANGES`]: each as the line to print and the path relative to the prefix.
+fn collect_changed_paths(folder: &Path, relative: &Path, changes: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
 	for entry in fs::read_dir(folder)? {
 		let entry = entry?;
 		let name = entry.file_name().to_string_lossy().into_owned();
@@ -114,12 +123,12 @@ fn collect_changed_paths(folder: &Path, relative: &Path, paths: &mut Vec<String>
 			continue;
 		}
 		if deleted {
-			paths.push(format!("{}  (deleted)", path.display()));
+			changes.push((format!("{}  (deleted)", path.display()), path));
 		} else if entry.file_type()?.is_dir() {
-			paths.push(format!("{}/", path.display()));
-			collect_changed_paths(&entry.path(), &path, paths)?;
+			collect_changed_paths(&entry.path(), &path, changes)?;
+			changes.push((format!("{}/", path.display()), path));
 		} else {
-			paths.push(path.display().to_string());
+			changes.push((path.display().to_string(), path));
 		}
 	}
 	Ok(())
