@@ -2,20 +2,30 @@
 
 use std::{
 	env, fs,
-	io::{BufRead, BufReader, Write},
+	io::{self, Read, Write},
 	path::Path,
 	process::{Child, ChildStdin, Command, ExitStatus, Stdio},
-	sync::{Arc, Mutex},
-	thread,
-	time::Duration,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use rustix::{
+	event::{PollFd, PollFlags, Timespec, poll},
+	io::Errno,
+	process::{Pid, Signal, kill_process},
+};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 use crate::repo::Repo;
 
 // ###############################################################
 // # CONSTANTS
+
+/// The signals that stop a running program or session.
+pub const STOP_SIGNALS: [i32; 3] = [SIGINT, SIGTERM, SIGHUP];
 
 /// The command the desktop launchers run, found through PATH.
 const LAUNCHER_COMMAND: &str = "lapasUmuManager";
@@ -23,19 +33,20 @@ const LAUNCHER_COMMAND: &str = "lapasUmuManager";
 // ###############################################################
 
 /// A zenity progress window (if a display is available) and its current value.
-struct Progress {
+pub struct Progress {
 	window: Option<(Child, ChildStdin)>,
 	value: f64,
 }
 
 impl Progress {
-	/// Opens the progress window with the given text, or none without a display or zenity.
-	fn open(text: &str) -> Progress {
+	/// Opens the progress window "Starting: <name>...", or none without a display or zenity.
+	pub fn spawn(name: &str) -> Progress {
+		let text = format!("Starting: {name}...");
 		let has_display = env::var_os("DISPLAY").is_some() || env::var_os("WAYLAND_DISPLAY").is_some();
 		let window = has_display
 			.then(|| {
 				Command::new("zenity")
-					.args(["--progress", "--no-cancel", "--title", "Starting", "--text", text])
+					.args(["--progress", "--no-cancel", "--title", "Starting", "--text", &text])
 					.stdin(Stdio::piped())
 					.spawn()
 					.ok()
@@ -53,8 +64,49 @@ impl Progress {
 		}
 	}
 
+	/// Runs the command while the window advances with every line it writes to stderr (passed
+	/// through) and over time, and closes the window when it exits. Ctrl+C, SIGTERM and SIGHUP are
+	/// passed on to it as SIGTERM instead of ending this process. Single-threaded: start calls it in
+	/// a process that may not create threads (see the namespace module).
+	pub fn run(mut self, command: &mut Command) -> Result<ExitStatus> {
+		let stop = Arc::new(AtomicBool::new(false));
+		for signal in STOP_SIGNALS {
+			signal_hook::flag::register(signal, stop.clone())?;
+		}
+		let mut child = command.stderr(Stdio::piped()).spawn()?;
+		let pid = Pid::from_raw(child.id() as i32).context("Invalid pid")?;
+		let mut stderr = child.stderr.take().expect("piped stderr");
+		let tick = Timespec {
+			tv_sec: 0,
+			tv_nsec: 500_000_000,
+		};
+		let mut buffer = [0; 4096];
+		loop {
+			if stop.swap(false, Ordering::SeqCst) {
+				let _ = kill_process(pid, Signal::TERM);
+			}
+			match poll(&mut [PollFd::new(&stderr, PollFlags::IN)], Some(&tick)) {
+				Ok(0) => self.advance(0.25),
+				Ok(_) => match stderr.read(&mut buffer) {
+					Ok(0) => break,
+					Ok(read) => {
+						let _ = io::stderr().write_all(&buffer[..read]);
+						self.advance(3.0 * buffer[..read].iter().filter(|byte| **byte == b'\n').count() as f64);
+					},
+					Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
+					Err(err) => return Err(err.into()),
+				},
+				Err(Errno::INTR) => {},
+				Err(err) => return Err(err.into()),
+			}
+		}
+		Ok(child.wait()?)
+	}
+}
+
+impl Drop for Progress {
 	/// Closes the progress window.
-	fn close(&mut self) {
+	fn drop(&mut self) {
 		if let Some((mut child, _)) = self.window.take() {
 			let _ = child.kill();
 			let _ = child.wait();
@@ -63,39 +115,6 @@ impl Progress {
 }
 
 // ###############################################################
-
-/// Run the command while a progress window ("Starting: <name>...") advances with every line it
-/// writes to stderr (passed through) and over time. Closes the window when it exits.
-pub fn run_with_progress(command: &mut Command, name: &str) -> Result<ExitStatus> {
-	let progress = Arc::new(Mutex::new(Progress::open(&format!("Starting: {name}..."))));
-	let mut child = command.stderr(Stdio::piped()).spawn()?;
-	let stderr = child.stderr.take().expect("piped stderr");
-
-	let ticker = {
-		let progress = progress.clone();
-		thread::spawn(move || {
-			loop {
-				thread::sleep(Duration::from_millis(500));
-				let mut progress = progress.lock().unwrap();
-				if progress.window.is_none() {
-					break;
-				}
-				progress.advance(0.25);
-			}
-		})
-	};
-
-	let mut out = std::io::stderr();
-	for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
-		let _ = out.write_all(&line);
-		let _ = out.write_all(b"\n");
-		progress.lock().unwrap().advance(3.0);
-	}
-	let status = child.wait()?;
-	progress.lock().unwrap().close();
-	let _ = ticker.join();
-	Ok(status)
-}
 
 /// Quotes an argument for the Exec line of a .desktop file.
 fn desktop_quote(arg: &str) -> String {

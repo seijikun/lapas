@@ -8,8 +8,8 @@ use anyhow::{Result, bail};
 // ###############################################################
 // # CONSTANTS
 
-/// The transient unit, the overlay, the bottle's hooks, and umu-run (a Python zipapp).
-const TOOLS: &[&str] = &["systemd-run", "fuse-overlayfs", "fusermount3", "bash", "python3"];
+/// The overlay, the bottle's hooks, and umu-run (a Python zipapp).
+const TOOLS: &[&str] = &["fuse-overlayfs", "bash", "python3"];
 
 // ###############################################################
 

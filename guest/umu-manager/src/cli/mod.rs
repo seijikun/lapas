@@ -59,7 +59,7 @@ fn run_in_bottle(repo: &Repo, bottle: &Bottle, program: &str, args: &[String]) -
 	repo.require_base_user()?;
 	umu::ensure()?;
 	let mut command = umu::command(repo, bottle, &bottle.prefix_path(), program, args)?;
-	Ok(exit_code(ui::run_with_progress(&mut command, program)?))
+	Ok(exit_code(ui::Progress::spawn(program).run(&mut command)?))
 }
 
 /// The exit code of a program's exit status (1 when killed by a signal).

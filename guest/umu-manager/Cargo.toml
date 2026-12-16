@@ -15,8 +15,9 @@ clap.workspace = true
 flate2.workspace = true
 indicatif.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["event", "fs", "mount", "process", "thread"] }
 serde.workspace = true
+signal-hook.workspace = true
 serde_json.workspace = true
 tar.workspace = true
 toml.workspace = true

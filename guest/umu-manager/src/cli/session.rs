@@ -20,7 +20,7 @@ use crate::{
 #[derive(Subcommand)]
 #[command(rename_all = "camelCase")]
 pub enum SessionCmd {
-	/// (in the application's systemd unit) Mount the prefix and run the application
+	/// (PID 1 of the session's namespaces, started by start) Mount the prefix and run the application
 	Run {
 		bottle: String,
 		shortcut: String,

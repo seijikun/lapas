@@ -1,6 +1,7 @@
 mod cli;
 mod env;
 mod hooks;
+mod namespace;
 mod persist;
 mod repo;
 mod session;

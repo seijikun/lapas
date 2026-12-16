@@ -161,7 +161,7 @@ impl Repo {
 	}
 }
 
-/// Bottle names end up in systemd unit and folder names: letters, digits, '_', '-', '.'
+/// Bottle names end up in folder and file names: letters, digits, '_', '-', '.'
 pub fn valid_bottle_name(name: &str) -> bool {
 	!name.is_empty() && !name.starts_with(['.', '-']) && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
 }
