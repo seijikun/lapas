@@ -3,8 +3,9 @@
 //!
 //! The files are text: a header, then one block per key: a `[path] <time>` line, metadata lines
 //! (`#time=`, `#class=`, ...) and value lines (`"name"=data`, `@=data`, long ones continued on
-//! lines after a trailing backslash). Every block keeps its raw lines, so writing a parsed file
-//! reproduces it byte for byte.
+//! lines after a trailing backslash). Every block keeps its lines as written (see [`Line`]), so
+//! writing a parsed file reproduces it byte for byte, except for blank lines: only the one Wine
+//! writes before each key is kept.
 
 use std::{
 	collections::BTreeMap,
@@ -97,7 +98,8 @@ fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> 
 
 /// A parsed Wine registry file: the lines before the first key, then its keys in file order.
 pub struct RegFile {
-	/// The lines before the first key (version, relative-to comment, `#arch=`), with line endings.
+	/// The lines before the first key (version, relative-to comment, `#arch=`), with line endings,
+	/// without trailing blank lines.
 	pub header: Vec<String>,
 	/// The key blocks in file order.
 	pub keys: Vec<Key>,
@@ -118,20 +120,40 @@ impl RegFile {
 		}
 	}
 
-	/// Parses the text of a registry file: every `[` line starts a key.
+	/// Parses the text of a registry file: every `[` line starts a key, the lines after it are its
+	/// [`Line`]s, a line ending with a backslash continued by the next one. Blank lines are dropped.
 	pub fn parse(text: &str) -> RegFile {
 		let mut file = RegFile::new(Vec::new());
-		for line in text.split_inclusive('\n') {
-			if line.starts_with('[') {
+		let mut lines = text.split_inclusive('\n');
+		while let Some(line) = lines.next() {
+			if file.keys.is_empty() && !line.starts_with('[') {
+				file.header.push(line.to_string());
+				continue;
+			}
+			let mut entry = line.strip_suffix('\n').unwrap_or(line).to_string();
+			if entry.trim().is_empty() {
+				continue;
+			}
+			if entry.starts_with('[') {
 				file.keys.push(Key {
-					path: key_path(line).to_string(),
+					path: key_path(&entry).to_string(),
+					header: entry,
 					lines: Vec::new(),
 				});
+				continue;
 			}
-			match file.keys.last_mut() {
-				Some(key) => key.lines.push(line.to_string()),
-				None => file.header.push(line.to_string()),
+			while entry.ends_with('\\')
+				&& let Some(next) = lines.next()
+			{
+				entry.push('\n');
+				entry.push_str(next.strip_suffix('\n').unwrap_or(next));
 			}
+			if let Some(key) = file.keys.last_mut() {
+				key.lines.push(Line::parse(entry));
+			}
+		}
+		while file.header.last().is_some_and(|line| line.trim().is_empty()) {
+			file.header.pop();
 		}
 		file
 	}
@@ -141,13 +163,19 @@ impl RegFile {
 		self.keys.into_iter().map(|key| (key.path.to_ascii_lowercase(), key)).collect()
 	}
 
-	/// The file's text again.
+	/// The file's text, as Wine writes it: the header, then each key after a blank line.
 	pub fn text(&self) -> String {
-		self.header
-			.iter()
-			.chain(self.keys.iter().flat_map(|key| &key.lines))
-			.map(String::as_str)
-			.collect()
+		let mut text: String = self.header.concat();
+		for key in &self.keys {
+			if !text.is_empty() {
+				if !text.ends_with('\n') {
+					text.push('\n');
+				}
+				text.push('\n');
+			}
+			key.write_to(&mut text);
+		}
+		text
 	}
 
 	/// Writes the file next to `path` and renames it into place, so it is never half written.
@@ -157,19 +185,8 @@ impl RegFile {
 		fs::rename(&temporary, path)
 	}
 
-	/// Appends keys at the end, after a blank line (Wine reads keys in any order).
+	/// Appends keys at the end (Wine reads keys in any order).
 	pub fn append(&mut self, keys: Vec<Key>) {
-		if keys.is_empty() {
-			return;
-		}
-		let last_line = self.keys.last().and_then(|key| key.lines.last()).or(self.header.last());
-		if let Some(line) = last_line.filter(|line| line.trim() != "") {
-			let separator = if line.ends_with('\n') { "\n" } else { "\n\n" };
-			match self.keys.last_mut() {
-				Some(key) => key.lines.push(separator.to_string()),
-				None => self.header.push(separator.to_string()),
-			}
-		}
 		self.keys.extend(keys);
 	}
 }
@@ -196,61 +213,127 @@ fn find_unescaped(text: &str, wanted: char) -> Option<usize> {
 pub struct Key {
 	/// The path as written in the file, e.g. `Software\\Wine\\Direct3D`.
 	pub path: String,
-	/// All its lines with line endings: the `[path] <time>` line, metadata, values, trailing blank lines.
-	pub lines: Vec<String>,
+	/// The `[path] <time>` line, without its line ending.
+	pub header: String,
+	/// The lines after it: metadata and values.
+	pub lines: Vec<Line>,
 }
 
 impl Key {
-	/// A new key block with the given value lines (with line endings), last written at `time`.
-	pub fn new(path: &str, time: SystemTime, values: Vec<String>) -> Key {
+	/// A new key block with the given values, last written at `time`.
+	pub fn new(path: &str, time: SystemTime, values: Vec<Line>) -> Key {
 		let seconds = time.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
 		// FILETIME: 100 ns intervals since 1601
 		let filetime = (seconds + 11_644_473_600) * 10_000_000;
 		Key {
 			path: path.to_string(),
-			lines: [format!("[{path}] {seconds}\n"), format!("#time={filetime:x}\n")]
-				.into_iter()
-				.chain(values)
-				.collect(),
+			header: format!("[{path}] {seconds}"),
+			lines: [Line::Meta {
+				name: "time".to_string(),
+				data: Some(format!("{filetime:x}")),
+			}]
+			.into_iter()
+			.chain(values)
+			.collect(),
+		}
+	}
+
+	/// Appends the key's text: its lines, each with a line ending.
+	fn write_to(&self, text: &mut String) {
+		text.push_str(&self.header);
+		text.push('\n');
+		for line in &self.lines {
+			line.write_to(text);
+			text.push('\n');
 		}
 	}
 
 	/// What a key holds, for comparing: its metadata (without the `#time=` Wine updates on
-	/// every write) and its values by name, continuation lines joined.
+	/// every write) and its values by name (quoted, or `@`), continuation lines joined.
 	pub fn content(&self) -> (Vec<String>, BTreeMap<String, String>) {
 		let mut meta = Vec::new();
 		let mut values = BTreeMap::new();
-		let mut logical: Vec<String> = Vec::new();
-		for line in self.lines.iter().skip(1) {
-			let line = line.trim_end_matches(['\n', '\r']);
-			match logical.last_mut() {
-				Some(last) if last.ends_with('\\') => {
-					last.pop();
-					last.push_str(line.trim_start());
+		for line in &self.lines {
+			match line {
+				Line::Meta { name, .. } if name == "time" => {},
+				Line::Meta { .. } => {
+					let mut text = String::new();
+					line.write_to(&mut text);
+					meta.push(text);
 				},
-				_ => logical.push(line.to_string()),
-			}
-		}
-		for line in logical {
-			if line.starts_with('#') {
-				if !line.starts_with("#time=") {
-					meta.push(line);
-				}
-			} else if let Some((name, data)) = split_value(&line) {
-				values.insert(name.to_string(), data.to_string());
+				Line::Value { name, data } => {
+					let name = name.as_ref().map_or("@".to_string(), |name| format!("\"{name}\""));
+					values.insert(name, joined(data));
+				},
+				Line::Raw(_) => {},
 			}
 		}
 		(meta, values)
 	}
 }
 
-/// Splits a value line into its name (`"name"` with quotes, or `@`) and its data.
-fn split_value(line: &str) -> Option<(&str, &str)> {
-	if let Some(data) = line.strip_prefix("@=") {
-		return Some(("@", data));
+/// Data continued over several lines (`…,\` newline, indented `…`) as one line.
+fn joined(data: &str) -> String {
+	data.split("\\\n")
+		.enumerate()
+		.map(|(index, part)| if index == 0 { part } else { part.trim_start() })
+		.collect()
+}
+
+/// One (logical) line of a key: continuation lines are part of the line they continue. All
+/// parts are kept as written, so writing the line reproduces it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Line {
+	/// `"name"=data` or `@=data`: the name as written (escaped, without its quotes), None for `@`.
+	Value { name: Option<String>, data: String },
+	/// `#time=…`, `#class="…"`, `#link`: the name without its `#`, the data after its `=`.
+	Meta { name: String, data: Option<String> },
+	/// Anything else, kept as it is.
+	Raw(String),
+}
+
+impl Line {
+	/// Parses a line (without its line ending).
+	fn parse(line: String) -> Line {
+		if let Some(meta) = line.strip_prefix('#') {
+			return match meta.split_once('=') {
+				Some((name, data)) => Line::Meta {
+					name: name.to_string(),
+					data: Some(data.to_string()),
+				},
+				None => Line::Meta {
+					name: meta.to_string(),
+					data: None,
+				},
+			};
+		}
+		if let Some(data) = line.strip_prefix("@=") {
+			return Line::Value {
+				name: None,
+				data: data.to_string(),
+			};
+		}
+		let quoted = line.strip_prefix('"').and_then(|rest| {
+			let end = find_unescaped(rest, '"')?;
+			let data = rest[end + 1..].strip_prefix('=')?;
+			Some(Line::Value {
+				name: Some(rest[..end].to_string()),
+				data: data.to_string(),
+			})
+		});
+		quoted.unwrap_or(Line::Raw(line))
 	}
-	let end = find_unescaped(line.get(1..)?, '"')? + 1;
-	line[end + 1..].strip_prefix('=').map(|data| (&line[..=end], data))
+
+	/// Appends the line's text, without a line ending.
+	fn write_to(&self, text: &mut String) {
+		match self {
+			Line::Value { name: Some(name), data } => text.push_str(&format!("\"{name}\"={data}")),
+			Line::Value { name: None, data } => text.push_str(&format!("@={data}")),
+			Line::Meta { name, data: Some(data) } => text.push_str(&format!("#{name}={data}")),
+			Line::Meta { name, data: None } => text.push_str(&format!("#{name}")),
+			Line::Raw(raw) => text.push_str(raw),
+		}
+	}
 }
 
 // ###############################################################
@@ -298,6 +381,39 @@ mod tests {
 	fn parses_key_paths() {
 		let paths: Vec<String> = RegFile::parse(SAMPLE).keys.into_iter().map(|key| key.path).collect();
 		assert_eq!(paths, ["Software\\\\App", "Software\\\\App\\\\Sub", "Software\\\\Other"]);
+	}
+
+	#[test]
+	fn lines_are_parsed_into_values_and_meta() {
+		let file = RegFile::parse(SAMPLE);
+		let value = |name: Option<&str>, data: &str| Line::Value {
+			name: name.map(str::to_string),
+			data: data.to_string(),
+		};
+		assert_eq!(file.keys[0].header, "[Software\\\\App] 1700000000");
+		assert_eq!(file.keys[0].lines, [
+			Line::Meta {
+				name: "time".to_string(),
+				data: Some("1da0000000000000".to_string())
+			},
+			value(Some("Name"), "\"seiji\""),
+			value(Some("Data"), "hex:01,02,\\\n  03,04"),
+			value(None, "\"default\""),
+		]);
+		let link = RegFile::parse("[A] 1\n#link\n\"SymbolicLinkValue\"=hex(6):41,00\nstray\n");
+		assert_eq!(link.keys[0].lines[0], Line::Meta {
+			name: "link".to_string(),
+			data: None
+		});
+		assert_eq!(link.keys[0].lines[2], Line::Raw("stray".to_string()));
+	}
+
+	#[test]
+	fn appended_keys_follow_a_blank_line() {
+		let mut file = RegFile::parse(SAMPLE.trim_end());
+		let other = RegFile::parse("[New] 1\n\"X\"=dword:00000001\n");
+		file.append(other.keys);
+		assert_eq!(file.text(), format!("{}\n\n[New] 1\n\"X\"=dword:00000001\n", SAMPLE.trim_end()));
 	}
 
 	#[test]
