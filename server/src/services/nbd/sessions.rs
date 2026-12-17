@@ -3,6 +3,7 @@
 
 use std::{
 	collections::{HashMap, HashSet},
+	path::Path,
 	sync::{
 		Arc, Mutex,
 		atomic::{AtomicBool, Ordering},
@@ -19,7 +20,7 @@ use super::{
 	session::{Session, SessionKey, Teardown},
 };
 use crate::{
-	datadir::{DataDir, Revision},
+	datadir::{DataDir, HOME_IMG, Revision},
 	image::ImageStore,
 };
 
@@ -106,8 +107,7 @@ impl NbdSessions {
 	/// Delete a user, refused while their home disk is attached.
 	pub fn delete_user(&self, name: &str) -> Result<()> {
 		let sessions = self.0.sessions.lock().unwrap();
-		let online = sessions.keys().any(|k| matches!(&k.export, Export::Home(user) if user == name));
-		ensure!(!online, "{name} is logged in");
+		ensure_offline(&sessions, name)?;
 		let dir = self.0.dir.user(name);
 		let trash = self.0.dir.tmp().join(format!("deleted-user-{name}"));
 		std::fs::rename(&dir, &trash)?;
@@ -115,6 +115,21 @@ impl NbdSessions {
 		std::fs::remove_dir_all(trash)?;
 		Ok(())
 	}
+
+	/// Move `fresh` over the home disk of user `name`, refused while it is attached.
+	pub fn replace_home(&self, name: &str, fresh: &Path) -> Result<()> {
+		let sessions = self.0.sessions.lock().unwrap();
+		ensure_offline(&sessions, name)?;
+		std::fs::rename(fresh, self.0.dir.user(name).join(HOME_IMG))?;
+		Ok(())
+	}
+}
+
+/// Fail if the home disk of user `name` is attached.
+fn ensure_offline(sessions: &HashMap<SessionKey, Session>, name: &str) -> Result<()> {
+	let online = sessions.keys().any(|k| matches!(&k.export, Export::Home(user) if user == name));
+	ensure!(!online, "{name} is logged in");
+	Ok(())
 }
 
 // ###############################################################

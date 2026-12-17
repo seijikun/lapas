@@ -36,6 +36,10 @@ pub async fn run(cmd: UserCommand) -> Result<()> {
 			let password = read_password(&format!("New password of {name}:"))?;
 			api.set_password(SetPasswordRequest { name, password }).await.map_err(api::error)?;
 		},
+		UserCommand::ResetHome { name } => {
+			api.reset_home(UserName { name: name.clone() }).await.map_err(api::error)?;
+			println!("reset the home disk of {name}");
+		},
 		UserCommand::List => {
 			for user in api.list_users(Empty {}).await.map_err(api::error)?.into_inner().users {
 				let online = if user.online { "online" } else { "" };

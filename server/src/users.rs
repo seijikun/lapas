@@ -1,6 +1,6 @@
 //! Player accounts: `users/<name>/user.json` plus the sparse home disk `users/<name>/home.img`.
 
-use std::{fs, path::Path};
+use std::{fs, mem::DropGuard, path::Path};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -90,19 +90,11 @@ impl UserStore {
 		let _ = fs::remove_dir_all(&staging);
 		fs::create_dir(&staging)?;
 		let result = async {
-			let home = staging.join(HOME_IMG);
-			fs::File::create_new(&home)?.set_len(self.home_size)?;
-			let status = env::command("mkfs.ext4")?
-				.args(["-q", "-F", "-L", "home", "-E"])
-				.arg(format!("root_owner={uid}:{GROUP_GID}"))
-				.arg(&home)
-				.status()
-				.await?;
-			ensure!(status.success(), "mkfs.ext4 failed ({status})");
+			self.make_home(&staging.join(HOME_IMG), uid).await?;
 			write_meta(&staging, &meta)?;
 			fs::write(&next_uid, format!("{}\n", uid + 1))?;
 			fs::rename(&staging, self.dir.user(name))?;
-			Ok(())
+			Ok::<_, anyhow::Error>(())
 		}
 		.await;
 		if result.is_err() {
@@ -122,6 +114,22 @@ impl UserStore {
 		Ok(())
 	}
 
+	/// Replace the home disk of the player `name` with a fresh, empty one, refused while it is attached.
+	pub async fn reset_home(&self, name: &str, sessions: &NbdSessions) -> Result<()> {
+		let _lock = self.lock.lock().await;
+		let dir = self.existing(name)?;
+		let uid = read_meta(&dir)?.uid;
+		// format next to the old disk first, then swap it in while no session can attach
+		let fresh = dir.join(format!("{HOME_IMG}.new"));
+		let _ = fs::remove_file(&fresh);
+		self.make_home(&fresh, uid).await?;
+		sessions.replace_home(name, &fresh).inspect_err(|_| {
+			let _ = fs::remove_file(&fresh);
+		})?;
+		tracing::info!(name, "home disk reset");
+		Ok(())
+	}
+
 	/// Replace the password of the player `name`.
 	pub async fn set_password(&self, name: &str, password: &str) -> Result<()> {
 		let _lock = self.lock.lock().await;
@@ -131,6 +139,24 @@ impl UserStore {
 		meta.password_hash = hash(password)?;
 		write_meta(&dir, &meta)?;
 		tracing::info!(name, "password changed");
+		Ok(())
+	}
+
+	/// Create the empty, sparse home disk `path` owned by `uid`; removed again on failure.
+	async fn make_home(&self, path: &Path, uid: u32) -> Result<()> {
+		let file = fs::File::create_new(path)?;
+		let guard = DropGuard::new(path, |path| {
+			let _ = fs::remove_file(path);
+		});
+		file.set_len(self.home_size)?;
+		let status = env::command("mkfs.ext4")?
+			.args(["-q", "-F", "-L", "home", "-E"])
+			.arg(format!("root_owner={uid}:{GROUP_GID}"))
+			.arg(path)
+			.status()
+			.await?;
+		ensure!(status.success(), "mkfs.ext4 failed ({status})");
+		DropGuard::dismiss(guard);
 		Ok(())
 	}
 

@@ -164,6 +164,13 @@ impl lapas_server::Lapas for Api {
 		Ok(Response::new(Empty {}))
 	}
 
+	async fn reset_home(&self, request: Request<UserName>) -> Result<Response<Empty>, Status> {
+		self.authorize(&request)?;
+		let name = request.into_inner().name;
+		self.shared.users.reset_home(&name, &self.shared.sessions).await.map_err(failed)?;
+		Ok(Response::new(Empty {}))
+	}
+
 	async fn get_user_database(&self, _: Request<Empty>) -> Result<Response<UserDatabase>, Status> {
 		let users = self.shared.users.list().map_err(failed)?;
 		let users = users

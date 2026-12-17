@@ -11,8 +11,9 @@
   import { api, message } from '$lib/api.svelte'
 
   let users = $state<User[]>([])
-  // the open dialog: adding a player, a new password for one, or deleting one
-  let dialog = $state<{ kind: 'add' | 'password' | 'delete'; name: string } | null>(null)
+  // the open dialog: adding a player, a new password for one, resetting one's home or deleting one
+  type Kind = 'add' | 'password' | 'reset' | 'delete'
+  let dialog = $state<{ kind: Kind; name: string } | null>(null)
   let form = $state({ name: '', displayName: '', password: '' })
   let busy = $state(false)
 
@@ -30,7 +31,7 @@
     return () => clearInterval(timer)
   })
 
-  function open(kind: 'add' | 'password' | 'delete', name = '') {
+  function open(kind: Kind, name = '') {
     form = { name, displayName: '', password: '' }
     dialog = { kind, name }
   }
@@ -46,6 +47,9 @@
       } else if (dialog.kind === 'password') {
         await api.setPassword({ name: dialog.name, password: form.password })
         toast.success(`changed the password of ${dialog.name}`)
+      } else if (dialog.kind === 'reset') {
+        await api.resetHome({ name: dialog.name })
+        toast.success(`reset the home folder of ${dialog.name}`)
       } else {
         await api.deleteUser({ name: dialog.name })
         toast.success(`deleted ${dialog.name}`)
@@ -88,6 +92,7 @@
             </Table.Cell>
             <Table.Cell class="space-x-2 text-right">
               <Button variant="outline" size="sm" onclick={() => open('password', user.name)}>Password</Button>
+              <Button variant="outline" size="sm" disabled={user.online} onclick={() => open('reset', user.name)}>Reset home</Button>
               <Button variant="destructive" size="sm" disabled={user.online} onclick={() => open('delete', user.name)}>Delete</Button>
             </Table.Cell>
           </Table.Row>
@@ -104,10 +109,12 @@
     <form class="grid gap-4" onsubmit={submit}>
       <Dialog.Header>
         <Dialog.Title>
-          {#if dialog?.kind === 'add'}Add player{:else if dialog?.kind === 'password'}New password for {dialog.name}{:else}Delete {dialog?.name}?{/if}
+          {#if dialog?.kind === 'add'}Add player{:else if dialog?.kind === 'password'}New password for {dialog.name}{:else if dialog?.kind === 'reset'}Reset the home folder of {dialog.name}?{:else}Delete {dialog?.name}?{/if}
         </Dialog.Title>
         {#if dialog?.kind === 'delete'}
           <Dialog.Description>This deletes the player's home folder with everything in it.</Dialog.Description>
+        {:else if dialog?.kind === 'reset'}
+          <Dialog.Description>This replaces the player's home folder with an empty one. Their account and password stay.</Dialog.Description>
         {/if}
       </Dialog.Header>
       {#if dialog?.kind === 'add'}
@@ -120,7 +127,7 @@
           <Input id="display-name" autocomplete="off" bind:value={form.displayName} />
         </div>
       {/if}
-      {#if dialog?.kind !== 'delete'}
+      {#if dialog?.kind === 'add' || dialog?.kind === 'password'}
         <div class="grid gap-2">
           <Label for="new-password">Password</Label>
           <Input id="new-password" type="password" autocomplete="new-password" bind:value={form.password} />
@@ -130,6 +137,8 @@
         <Button variant="outline" type="button" onclick={() => (dialog = null)}>Cancel</Button>
         {#if dialog?.kind === 'delete'}
           <Button variant="destructive" type="submit" disabled={busy}>Delete</Button>
+        {:else if dialog?.kind === 'reset'}
+          <Button variant="destructive" type="submit" disabled={busy}>Reset</Button>
         {:else}
           <Button type="submit" disabled={busy || !form.password || (dialog?.kind === 'add' && !form.name)}>Save</Button>
         {/if}

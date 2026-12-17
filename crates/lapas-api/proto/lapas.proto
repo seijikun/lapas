@@ -10,6 +10,8 @@ service Lapas {
   rpc AddUser(AddUserRequest) returns (User);
   rpc DeleteUser(UserName) returns (Empty);
   rpc SetPassword(SetPasswordRequest) returns (Empty);
+  // Replace the home disk with a fresh, empty one (refused while the user is logged in).
+  rpc ResetHome(UserName) returns (Empty);
   // Unauthenticated: the complete user database for the guest agent, including password hashes.
   rpc GetUserDatabase(Empty) returns (UserDatabase);
 

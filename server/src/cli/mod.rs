@@ -58,6 +58,8 @@ pub enum UserCommand {
 	Delete { name: String },
 	/// Change a player's password
 	Passwd { name: String },
+	/// Replace a player's home disk with a fresh, empty one (refused while they are logged in)
+	ResetHome { name: String },
 	/// List all players
 	List,
 }
