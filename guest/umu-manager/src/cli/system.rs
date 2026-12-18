@@ -14,7 +14,7 @@ use crate::{repo::Repo, ui, umu};
 #[command(rename_all = "camelCase")]
 #[allow(clippy::enum_variant_names, reason = "the command names: system updateUmu, updatePrefixes, ...")]
 pub enum SystemCmd {
-	/// Download the newest umu-launcher (zipapp release) into the umu data folder. Done automatically on the first start
+	/// Download the newest umu-launcher (zipapp release) into the shared runtime folder. Done automatically on the base user's first start
 	UpdateUmu,
 	/// Update the prefixes of all bottles to their configured Proton
 	UpdatePrefixes,
@@ -26,7 +26,7 @@ impl SystemCmd {
 	/// Runs the system command and returns its exit code.
 	pub fn run(self, repo: &Repo) -> Result<ExitCode> {
 		match self {
-			SystemCmd::UpdateUmu => umu::install()?,
+			SystemCmd::UpdateUmu => umu::install(repo)?,
 			SystemCmd::UpdatePrefixes => return update_prefixes(repo),
 			SystemCmd::UpdateDesktopFiles => ui::update_desktop_files(repo)?,
 		}

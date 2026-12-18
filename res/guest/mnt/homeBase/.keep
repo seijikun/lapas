@@ -96,12 +96,10 @@ base:delete user:keep .wineManager/userdata
 # --------------------------------------------------------
 # The bottles live in /games/umuManager - users keep their persisted files and registry keys
 base:delete user:keep .umuManager
-# runtime files
-base:keep user:delete .local/share/umu
+# runtime files (umu: left over from older versions, now in /games/umuManager/runtime)
+base:delete user:delete .local/share/umu
 base:keep user:delete .local/share/Steam
 base:keep user:delete .steam
-# temporary pressure-vessel environments
-base:delete user:delete .local/share/umu/steamrt*/var/tmp-*
 
 
 # Rules of the admins

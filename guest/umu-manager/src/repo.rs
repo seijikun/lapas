@@ -12,6 +12,8 @@ use anyhow::{Context, Result, bail};
 use rustix::process::geteuid;
 use serde::{Deserialize, Serialize};
 
+use crate::io::subfolders;
+
 // ###############################################################
 // # CONSTANTS
 
@@ -60,6 +62,7 @@ impl Repo {
 		if repo.is_base_user() {
 			fs::create_dir_all(repo.bottles_path())?;
 			fs::create_dir_all(repo.protons_path())?;
+			fs::create_dir_all(repo.runtime_path())?;
 		}
 		Ok(repo)
 	}
@@ -85,6 +88,21 @@ impl Repo {
 	/// The folder holding all unpacked Proton builds.
 	pub fn protons_path(&self) -> PathBuf {
 		self.path.join("protons")
+	}
+
+	/// The shared umu folders (UMU_FOLDERS_PATH): umu-launcher and the Steam Linux Runtime in umu/.
+	pub fn runtime_path(&self) -> PathBuf {
+		self.path.join("runtime")
+	}
+
+	/// The umu folder in the runtime folder (umu-run and the runtimes).
+	pub fn runtime_umu_folder(&self) -> PathBuf {
+		self.runtime_path().join("umu")
+	}
+
+	/// The downloaded umu-run.
+	pub fn umu_run_path(&self) -> PathBuf {
+		self.runtime_umu_folder().join("umu-run")
 	}
 
 	/// The folder of the Proton build with the given name.
@@ -169,19 +187,6 @@ pub fn valid_bottle_name(name: &str) -> bool {
 /// Whether a shortcut name is safe to use as a file name inside the bottle folder.
 fn valid_shortcut_name(name: &str) -> bool {
 	!name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\0'])
-}
-
-/// The sorted names of the visible subfolders of a folder.
-fn subfolders(path: &Path) -> Result<Vec<String>> {
-	let mut names: Vec<String> = fs::read_dir(path)
-		.with_context(|| format!("{}", path.display()))?
-		.filter_map(|entry| entry.ok())
-		.filter(|entry| entry.path().is_dir())
-		.filter_map(|entry| entry.file_name().into_string().ok())
-		.filter(|name| !name.starts_with('.'))
-		.collect();
-	names.sort();
-	Ok(names)
 }
 
 /// Reads and parses a TOML file, naming the file in errors.

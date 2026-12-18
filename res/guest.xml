@@ -59,6 +59,9 @@
 			<dir name="protons">
 				<file name="README.txt"/>
 			</dir>
+			<dir name="runtime">
+				<file name="README.txt"/>
+			</dir>
 		</dir>
 	</dir>
 	<dir name="mnt">

@@ -244,7 +244,7 @@ impl<'a> Session<'a> {
 		if STOPPING.load(Ordering::SeqCst) {
 			bail!("Stopped before the application started");
 		}
-		umu::ensure()?;
+		umu::ensure(self.repo)?;
 		let settings = &self.shortcut.settings;
 		let binary = prefix.join(&settings.binary);
 		let status = umu::command(self.repo, &self.bottle, prefix, &binary.to_string_lossy(), &settings.args)?
@@ -252,6 +252,7 @@ impl<'a> Session<'a> {
 			.status()
 			.context("Starting umu-run")?;
 		namespace::wait_for_others();
+		umu::fix_runtime_permissions(self.repo)?;
 		Ok(status)
 	}
 }

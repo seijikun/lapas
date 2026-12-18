@@ -57,9 +57,11 @@ impl Cli {
 /// Maintenance: a program run by the base user directly in the bottle's prefix.
 fn run_in_bottle(repo: &Repo, bottle: &Bottle, program: &str, args: &[String]) -> Result<ExitCode> {
 	repo.require_base_user()?;
-	umu::ensure()?;
+	umu::ensure(repo)?;
 	let mut command = umu::command(repo, bottle, &bottle.prefix_path(), program, args)?;
-	Ok(exit_code(ui::Progress::spawn(program).run(&mut command)?))
+	let status = ui::Progress::spawn(program).run(&mut command)?;
+	umu::fix_runtime_permissions(repo)?;
+	Ok(exit_code(status))
 }
 
 /// The exit code of a program's exit status (1 when killed by a signal).

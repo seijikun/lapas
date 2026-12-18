@@ -1,18 +1,23 @@
-//! umu-launcher: downloaded into the user's umu data folder (next to the Steam Linux Runtime
-//! that umu-run downloads there), and the environment it runs Proton with.
+//! umu-launcher: shared by all users in the repository's runtime folder, and the environment it
+//! runs Proton with.
 
 use std::{
 	env, fs,
 	io::{self, Read},
-	path::{Path, PathBuf},
+	os::unix::fs::PermissionsExt,
+	path::Path,
 	process::{Command, Stdio},
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use indicatif::{ProgressBar, ProgressStyle};
 use reqwest::blocking::{Client, Response};
+use rustix::process::geteuid;
 
-use crate::repo::{Bottle, Repo};
+use crate::{
+	io::subfolders,
+	repo::{Bottle, Repo},
+};
 
 // ###############################################################
 // # CONSTANTS
@@ -21,24 +26,33 @@ const UMU_LATEST_RELEASE: &str = "https://api.github.com/repos/Open-Wine-Compone
 
 const PROTON_RELEASES: &str = "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases";
 
+/// Per-user folder (+ uid) for pressure-vessel's runtime copies, on the root filesystem for hardlinks.
+const VARIABLE_DIR_PREFIX: &str = "/var/tmp/umu-";
+
 // ###############################################################
 
-/// The user's XDG data folder, where umu keeps umu-run and its runtimes.
-fn data_home() -> PathBuf {
-	match env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
-		Some(path) => PathBuf::from(path),
-		None => PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".local/share"),
-	}
-}
-
-/// The path of the downloaded umu-run.
-pub fn umu_run() -> PathBuf {
-	data_home().join("umu/umu-run")
-}
-
 /// Whether umu-run has been downloaded.
-pub fn is_installed() -> bool {
-	umu_run().is_file()
+pub fn is_installed(repo: &Repo) -> bool {
+	repo.umu_run_path().is_file()
+}
+
+/// Makes the runtime folder usable for all users after a run (base user only): umu-run and umu-shim
+/// 0755, the runtimes' lock files (<runtime>/*_platform_*/files/.ref) 0666.
+pub fn fix_runtime_permissions(repo: &Repo) -> Result<()> {
+	if !repo.is_base_user() {
+		return Ok(());
+	}
+	let umu = repo.runtime_umu_folder();
+	let mut files = vec![(umu.join("umu-run"), 0o755), (umu.join("umu-shim"), 0o755)];
+	for runtime in subfolders(&umu)?.into_iter().map(|name| umu.join(name)) {
+		for platform in subfolders(&runtime)?.into_iter().filter(|name| name.contains("_platform_")) {
+			files.push((runtime.join(platform).join("files/.ref"), 0o666));
+		}
+	}
+	for (path, mode) in files {
+		fs::set_permissions(&path, fs::Permissions::from_mode(mode)).with_context(|| format!("chmod {}", path.display()))?;
+	}
+	Ok(())
 }
 
 // ###############################################################
@@ -93,9 +107,9 @@ fn download_bar(message: &str, length: Option<u64>) -> ProgressBar {
 	bar
 }
 
-/// The newest umu-launcher zipapp release (umu/umu-run) into the data folder. Files umu-run
-/// keeps there (the runtime) are left alone.
-pub fn install() -> Result<()> {
+/// The newest umu-launcher zipapp release into the runtime folder (base user only).
+pub fn install(repo: &Repo) -> Result<()> {
+	repo.require_base_user()?;
 	let release = get_json(UMU_LATEST_RELEASE)?;
 	let url = release["assets"]
 		.as_array()
@@ -105,14 +119,15 @@ pub fn install() -> Result<()> {
 		.and_then(|asset| asset["browser_download_url"].as_str())
 		.context("No umu-launcher zipapp in the latest release")?;
 	println!("Installing umu-launcher from url: {url}");
-	download_and_unpack(url, &data_home(), None)
+	download_and_unpack(url, &repo.runtime_path(), None)
 }
 
-/// Downloads the newest umu-launcher if umu-run is missing.
-pub fn ensure() -> Result<()> {
-	if !is_installed() {
-		install()?;
+/// Makes sure umu-run is there: the base user downloads it, everyone else fails without it.
+pub fn ensure(repo: &Repo) -> Result<()> {
+	if repo.is_base_user() && !is_installed(repo) {
+		install(repo)?;
 	}
+	ensure!(is_installed(repo), "umu-launcher is not installed yet: the base user runs `lapasUmuManager system updateUmu`");
 	Ok(())
 }
 
@@ -196,13 +211,20 @@ fn has_vulkan_gpu() -> bool {
 /// overrides the environment.
 pub fn command(repo: &Repo, bottle: &Bottle, prefix: &Path, program: &str, args: &[String]) -> Result<Command> {
 	let settings = bottle.settings()?;
-	let mut command = Command::new(umu_run());
+	let mut command = Command::new(repo.umu_run_path());
 	command
 		.arg(program)
 		.args(args)
 		.current_dir(prefix)
 		.env("WINEPREFIX", prefix)
 		.envs([("GAMEID", "0"), ("STORE", "none"), ("UMU_RUNTIME_UPDATE", "0"), ("PROTONFIXES_DISABLE", "1")])
+		// Shared runtime, visible in the container; runtime copies in a per-user folder
+		.env("UMU_FOLDERS_PATH", repo.runtime_path())
+		.env("PRESSURE_VESSEL_FILESYSTEMS_RO", repo.runtime_path())
+		.env(
+			"PRESSURE_VESSEL_VARIABLE_DIR",
+			format!("{VARIABLE_DIR_PREFIX}{}", geteuid().as_raw()),
+		)
 		.env("WINEDEBUG", "-all+warn+error")
 		.env("PROTONPATH", repo.proton_path(&settings.proton))
 		.env("PROTON_USE_WINED3D", if has_vulkan_gpu() { "0" } else { "1" })
@@ -216,7 +238,7 @@ pub fn command(repo: &Repo, bottle: &Bottle, prefix: &Path, program: &str, args:
 /// and the getcompatpath verb then only runs winepath: no steam.exe, no application, no window.
 /// The output of umu and Proton is only shown when the update fails.
 pub fn update_prefix(repo: &Repo, bottle: &Bottle) -> Result<bool> {
-	ensure()?;
+	ensure(repo)?;
 	let output = command(repo, bottle, &bottle.prefix_path(), "createprefix", &[])?
 		.env("PROTON_VERB", "getcompatpath")
 		.stdin(Stdio::null())
@@ -232,8 +254,10 @@ pub fn update_prefix(repo: &Repo, bottle: &Bottle) -> Result<bool> {
 		let mut stderr = io::stderr();
 		stderr.write_all(&output.stdout)?;
 		stderr.write_all(&output.stderr)?;
+		return Ok(false);
 	}
-	Ok(success)
+	fix_runtime_permissions(repo)?;
+	Ok(true)
 }
 
 /// Whether Proton set the prefix up from the given Proton: its config_info names that

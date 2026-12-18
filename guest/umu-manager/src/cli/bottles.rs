@@ -65,9 +65,9 @@ fn print_list(repo: &Repo) -> Result<()> {
 		println!("  - {proton}");
 	}
 	println!("### UMU LAUNCHER");
-	match umu::is_installed() {
-		true => println!("  - {}", umu::umu_run().display()),
-		false => println!("  - not installed (downloaded on first start)"),
+	match umu::is_installed(repo) {
+		true => println!("  - {}", repo.umu_run_path().display()),
+		false => println!("  - not installed (the base user runs: lapasUmuManager system updateUmu)"),
 	}
 	Ok(())
 }
