@@ -19,6 +19,7 @@
 //!   only matters on a host crash, not when `lapas serve` restarts (data and bitmap both live in the
 //!   page cache), and the overlay is ephemeral client state anyway. Avoiding it would need ordered
 //!   bitmap updates or a journal.
+//! - Whether flushes sync the overlay at all is configurable, see [`CowSyncMode`].
 
 use std::{fs::File, io, ops::Range, os::unix::fs::FileExt, path::Path, sync::Arc};
 
@@ -33,6 +34,20 @@ use super::{file::read_full_at, *};
 
 /// Granularity of the overlay bitmap and minimum block size of modifications.
 const BLOCK: u64 = 4096;
+
+// ###############################################################
+
+/// What flush requests (and FUA writes) do on a [`CowDevice`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CowSyncMode {
+	/// Flushes sync the overlay: its data, then its bitmap. Writes a client flushed survive a host
+	/// crash, within the limits of the module docs. Every flush costs two syncs of the host's storage.
+	Durable,
+	/// The fastest: the device supports neither flushes nor FUA, so clients treat it as having no
+	/// write cache and send neither (a guest's `fsync` costs no request). The overlay is only
+	/// written back by the host's page cache writeback; a host crash loses what wasn't yet.
+	Volatile,
+}
 
 // ###############################################################
 
@@ -52,14 +67,20 @@ pub struct CowDevice<B> {
 	/// has returned, and readers access the data with a later `pread`, which the kernel orders after
 	/// that write.
 	bitmap: Arc<MmapBitmap>,
+	/// What flushes do.
+	sync_mode: CowSyncMode,
 }
 
 impl ExportInfo {
-	/// The info of a [`CowDevice`] on top of a base with this info.
-	pub fn with_overlay(self) -> Self {
+	/// The info of a [`CowDevice`] with `sync_mode` on top of a base with this info.
+	pub fn with_overlay(self, sync_mode: CowSyncMode) -> Self {
+		let features = DeviceFeatures::TRIM | DeviceFeatures::WRITE_ZEROES;
 		Self {
 			size: self.size,
-			features: DeviceFeatures::TRIM | DeviceFeatures::WRITE_ZEROES,
+			features: match sync_mode {
+				CowSyncMode::Durable => features | DeviceFeatures::FLUSH | DeviceFeatures::FUA,
+				CowSyncMode::Volatile => features,
+			},
 			block_size: BlockSize {
 				min: BLOCK as u32,
 				preferred: BLOCK as u32,
@@ -71,9 +92,9 @@ impl ExportInfo {
 
 impl<B: NbdBlockDevice> CowDevice<B> {
 	/// Open the overlay at `path` on top of `base`, creating it if it doesn't exist.
-	/// `base_info` describes `base`. An existing overlay continues where it left off. The base size
-	/// must be a multiple of 4 KiB.
-	pub fn open(base: B, base_info: ExportInfo, path: &Path) -> io::Result<Self> {
+	/// `base_info` describes `base`, `sync_mode` says what flushes do. An existing overlay continues
+	/// where it left off. The base size must be a multiple of 4 KiB.
+	pub fn open(base: B, base_info: ExportInfo, path: &Path, sync_mode: CowSyncMode) -> io::Result<Self> {
 		let size = base_info.size;
 		if !size.is_multiple_of(BLOCK) {
 			return Err(io::Error::new(
@@ -98,8 +119,9 @@ impl<B: NbdBlockDevice> CowDevice<B> {
 		Ok(Self {
 			base,
 			overlay: Arc::new(overlay),
-			info: base_info.with_overlay(),
+			info: base_info.with_overlay(sync_mode),
 			bitmap: Arc::new(bitmap),
+			sync_mode,
 		})
 	}
 
@@ -204,6 +226,10 @@ impl<B: NbdBlockDevice> NbdBlockDevice for CowDevice<B> {
 	}
 
 	async fn flush(&self) -> Result<(), FlushError> {
+		// volatile devices don't support flushes; one sent anyway has nothing to do
+		if self.sync_mode == CowSyncMode::Volatile {
+			return Ok(());
+		}
 		// data before bitmap, so the bits of all answered writes are persisted after their data;
 		// bitmap pages may still be written back earlier by the kernel (see module docs)
 		self.overlay_io(|f| f.sync_data()).await?;

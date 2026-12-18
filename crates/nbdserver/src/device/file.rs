@@ -16,7 +16,7 @@ impl ExportInfo {
 			size,
 			features: match read_only {
 				true => DeviceFeatures::READ_ONLY,
-				false => DeviceFeatures::TRIM | DeviceFeatures::WRITE_ZEROES,
+				false => DeviceFeatures::TRIM | DeviceFeatures::WRITE_ZEROES | DeviceFeatures::FLUSH | DeviceFeatures::FUA,
 			},
 			block_size: BlockSize::default(),
 		}

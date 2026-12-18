@@ -17,6 +17,14 @@ use super::{
 use crate::datadir::{HOME_IMG, Revision};
 
 // ###############################################################
+// # CONSTANTS
+
+/// What flushes do on the overlays of user sessions: nothing, the fastest (a guest's `fsync` costs no
+/// sync of the server's storage). If the server loses power, the overlays lose their latest writes,
+/// but the guests lose their root disk then and have to reboot anyway.
+const OVERLAY_SYNC_MODE: CowSyncMode = CowSyncMode::Volatile;
+
+// ###############################################################
 
 /// A parsed export name.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -67,7 +75,7 @@ impl NbdExportRegistry for NbdSessions {
 		// the size of the image is the size of every device that is opened on it (see `open`)
 		let size = image_size(&image)?;
 		let info = match &export {
-			Export::User(_) => ExportInfo::file(size, true).with_overlay(),
+			Export::User(_) => ExportInfo::file(size, true).with_overlay(OVERLAY_SYNC_MODE),
 			Export::Admin | Export::Home(_) => ExportInfo::file(size, false),
 		};
 		Ok(Box::new(ExportHandle {
@@ -135,7 +143,7 @@ impl NbdExportHandle for ExportHandle {
 				std::fs::create_dir_all(overlay.parent().unwrap())?;
 				let base = FileDevice::open(&image, true)?;
 				let base_info = base.info();
-				let device = CowDevice::open(base, base_info, &overlay)?;
+				let device = CowDevice::open(base, base_info, &overlay, OVERLAY_SYNC_MODE)?;
 				Ok((Arc::new(device) as Arc<dyn NbdBlockDevice>, Teardown::DeleteOverlay(overlay)))
 			},
 			Export::Admin => {

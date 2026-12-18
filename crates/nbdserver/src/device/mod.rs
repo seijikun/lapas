@@ -7,7 +7,7 @@ use std::io;
 
 use async_trait::async_trait;
 use bitflags::bitflags;
-pub use cow::CowDevice;
+pub use cow::{CowDevice, CowSyncMode};
 pub use file::FileDevice;
 
 use crate::{ExportInfo, protocol::consts::*};
@@ -24,6 +24,12 @@ bitflags! {
 		const TRIM = 1 << 1;
 		/// Write-zeroes requests are supported.
 		const WRITE_ZEROES = 1 << 2;
+		/// Flush requests are supported. Without them, clients treat the device as having no write
+		/// cache and send none.
+		const FLUSH = 1 << 3;
+		/// Writes with FUA (force unit access) are supported. Without it, clients send plain writes
+		/// instead (emulating FUA with a flush if [`FLUSH`](Self::FLUSH) is supported).
+		const FUA = 1 << 4;
 	}
 }
 

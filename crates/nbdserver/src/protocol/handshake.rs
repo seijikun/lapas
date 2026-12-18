@@ -197,7 +197,12 @@ fn transmission_flags(features: DeviceFeatures) -> u16 {
 	if features.contains(DeviceFeatures::READ_ONLY) {
 		flags |= TFLAG_READ_ONLY;
 	} else {
-		flags |= TFLAG_SEND_FLUSH | TFLAG_SEND_FUA;
+		if features.contains(DeviceFeatures::FLUSH) {
+			flags |= TFLAG_SEND_FLUSH;
+		}
+		if features.contains(DeviceFeatures::FUA) {
+			flags |= TFLAG_SEND_FUA;
+		}
 		if features.contains(DeviceFeatures::TRIM) {
 			flags |= TFLAG_SEND_TRIM;
 		}
@@ -306,5 +311,15 @@ pub(crate) mod tests {
 		})
 		.await;
 		assert_eq!((size, lookups), (3 * 4096, 3));
+	}
+
+	#[test]
+	fn flush_and_fua_are_advertised_separately() {
+		let send = |features| transmission_flags(features) & (TFLAG_SEND_FLUSH | TFLAG_SEND_FUA);
+		assert_eq!(send(DeviceFeatures::TRIM), 0);
+		assert_eq!(send(DeviceFeatures::FLUSH), TFLAG_SEND_FLUSH);
+		assert_eq!(send(DeviceFeatures::FUA), TFLAG_SEND_FUA);
+		assert_eq!(send(DeviceFeatures::FLUSH | DeviceFeatures::FUA), TFLAG_SEND_FLUSH | TFLAG_SEND_FUA);
+		assert_eq!(send(DeviceFeatures::READ_ONLY | DeviceFeatures::FLUSH), 0, "read-only devices take no writes");
 	}
 }
