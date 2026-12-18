@@ -29,6 +29,9 @@
 				<file name="50-lapas.conf"/>
 			</dir>
 		</dir>
+		<dir name="sysctl.d">
+			<file name="90-lapas.conf"/>
+		</dir>
 		<dir name="systemd">
 			<dir name="system">
 				<dir name="multi-user.target.wants">
