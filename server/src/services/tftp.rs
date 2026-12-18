@@ -33,13 +33,11 @@ use crate::{
 
 /// Kernel arguments of both boot entries. The root disk is `root=nbd:<server>:<export>`: only with
 /// `root=` (not `netroot=`) dracut's nbd generator creates the /sysroot mount, and its nbd module
-/// only supports export names together with the default NBD port (10809). The serial console comes
-/// first, so the screen (the last console) stays the main one.
-const CMDLINE: &str = "rd.neednet=1 ip=dhcp rw console=ttyS0,115200 console=tty0";
+/// only supports export names together with the default NBD port (10809).
+const CMDLINE: &str = "rd.neednet=1 ip=dhcp rw";
 
-/// Boot menu settings; the menu is also shown on the first serial port (headless machines).
-const GRUB_HEADER: &str = "set default=user\nset timeout=5\n\
-	if serial --unit=0 --speed=115200; then\n\tterminal_input --append serial\n\tterminal_output --append serial\nfi\n";
+/// Boot menu settings.
+const GRUB_HEADER: &str = "set default=user\nset timeout=5\n";
 
 /// Folder of the grub.cfg hooks (see `res/guest/boot/grub2/cfghooks`). Like the kernel paths of the
 /// entries, relative to the TFTP root: `/boot` of the latest revision.

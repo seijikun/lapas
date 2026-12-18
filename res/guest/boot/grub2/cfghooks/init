@@ -1,7 +1,7 @@
 # LAPAS grub.cfg hook: init
 #
 # This file is sourced by the grub.cfg the LAPAS server generates, right before the menu entries
-# start: after LAPAS' own settings (default entry, timeout, serial console), so it may change them.
+# start: after LAPAS' own settings (default entry, timeout), so it may change them.
 # It contains GRUB script commands (see the GRUB manual) and is shared by all clients.
 #
 # It can e.g. be used to customize the boot menu's theme. Paths are relative to /boot folder.
