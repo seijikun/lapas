@@ -73,19 +73,6 @@
 				<dir name="bin">
 					<file name="lapasAudioStreamRecv" mode="0755"/>
 					<file name="lapasAudioStreamSend" mode="0755"/>
-					<file name="lapasInitGoldbergSettings" mode="0755"/>
-					<file name="lapasWineManager" mode="0755"/>
-				</dir>
-			</dir>
-			<dir name=".wineManager">
-				<dir name="helpers">
-					<file name="README.txt"/>
-					<file name="regedit.sh"/>
-					<file name="resolution.sh"/>
-					<file name="userdata.sh"/>
-				</dir>
-				<dir name="runners">
-					<file name="README.txt"/>
 				</dir>
 			</dir>
 		</dir>
